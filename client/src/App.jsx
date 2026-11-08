@@ -36,6 +36,7 @@ import { AnalyticsDashboard } from "./components/Pages/AnalyticsDashboard/Analyt
 import { AdminProManagement } from "./components/Admin/adminPro/AdminProManagement";
 import { TradingRules } from "./components/Pages/TradingRules/TradingRules";
 import { Features } from "./components/Pages/Features/Features";
+import { Pricing } from "./components/Pages/Pricing/Pricing";
 
 const router = createBrowserRouter([
   {
@@ -61,6 +62,11 @@ const router = createBrowserRouter([
   {
     path: "/features",
     element: <Features />,
+    errorElement: <ErrorPage />,
+  },
+  {
+    path: "/pricing",
+    element: <Pricing />,
     errorElement: <ErrorPage />,
   },
 

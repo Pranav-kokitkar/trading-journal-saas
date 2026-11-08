@@ -1,21 +1,25 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import styles from "./Upgrade.module.css";
 import { useAuth } from "../../../store/Auth";
 import toast from "react-hot-toast";
+import { GLOBAL_PRO_PRICING, fetchPricing } from "../../../config/pricing";
+import {
+  createPaymentOrder,
+  createCheckoutOptions,
+  loadRazorpayScript,
+  verifyPayment,
+} from "../../../services/paymentService";
 
 export const Upgrade = () => {
-  const { authorizationToken } = useAuth(); // Bearer token
+  const [pricing, setPricing] = useState(GLOBAL_PRO_PRICING);
 
-  // Load Razorpay script
-  const loadRazorpayScript = () => {
-    return new Promise((resolve) => {
-      const script = document.createElement("script");
-      script.src = "https://checkout.razorpay.com/v1/checkout.js";
-      script.onload = () => resolve(true);
-      script.onerror = () => resolve(false);
-      document.body.appendChild(script);
-    });
-  };
+  useEffect(() => {
+    fetchPricing()
+      .then((data) => setPricing(data.pricing || GLOBAL_PRO_PRICING))
+      .catch(() => setPricing(GLOBAL_PRO_PRICING));
+  }, []);
+
+  const { authorizationToken } = useAuth(); // Bearer token
 
   const handlePayment = async () => {
     // 1. Load Razorpay SDK
@@ -26,66 +30,27 @@ export const Upgrade = () => {
     }
 
     try {
-      // 2. Create order from backend
-      const res = await fetch(
-        `${(import.meta.env.VITE_API_URL || (import.meta.env.PROD ? window.location.origin : "http://localhost:3000"))}/api/payment/create-order`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: authorizationToken,
-          },
-        }
-      );
-
-      const data = await res.json();
-
-      if (!data.success) {
-        toast.error("Unable to create order");
-        return;
-      }
+      const data = await createPaymentOrder(authorizationToken);
 
       // 3. Razorpay options
-      const options = {
-        key: data.key,
-        amount: data.amount,
-        currency: data.currency,
-        order_id: data.orderId,
-        name: "Trading Journal Pro",
-        description: "Pro Subscription",
+      const options = createCheckoutOptions({
+        order: data,
         handler: async function (response) {
 
           try {
-            const verifyRes = await fetch(`${(import.meta.env.VITE_API_URL || (import.meta.env.PROD ? window.location.origin : "http://localhost:3000"))}/api/payment/verify`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: authorizationToken,
-              },
-              body: JSON.stringify(response),
-            });
-
-            const verifyData = await verifyRes.json();
-
-            if (verifyData.success) {
-              toast.success("Payment verified! Pro activated.");
-              window.location.href = "/app/dashboard";
-            } else {
-              toast.error("Payment verification failed.");
-            }
-          } catch (err) {
+            await verifyPayment(authorizationToken, response);
+            toast.success("Payment verified! Pro activated.");
+            window.location.href = "/app/dashboard";
+          } catch {
              toast.error("Verification error. Contact support.");
           }
         },
-        theme: {
-          color: "#6e7cff",
-        },
-      };
+      });
 
       // 4. Open Razorpay checkout
       const razorpay = new window.Razorpay(options);
       razorpay.open();
-    } catch (error) {
+    } catch {
       toast.error("Something went wrong. Please try again.");
     }
   };
@@ -124,7 +89,7 @@ export const Upgrade = () => {
           <li>Track more trades without restrictions</li>
           <li>Find exactly what's working and what's not</li>
           <li>Manage multiple trading accounts in one place</li>
-          <li>Upload up to 3 screenshots per trade</li>
+          <li>Upload up to 5 screenshots per trade</li>
           <li className={styles.highlighted}>See your strongest edge and weakest patterns</li>
         </ul>
 
@@ -133,8 +98,8 @@ export const Upgrade = () => {
 
         {/* Pricing */}
         <div className={styles.pricing}>
-          <span className={styles.price}>₹99</span>
-          <span className={styles.billing}>/ month</span>
+          <span className={styles.price}>{pricing.formattedAmount}</span>
+          <span className={styles.billing}>/ 30 days</span>
         </div>
 
         {/* CTA */}
@@ -143,7 +108,7 @@ export const Upgrade = () => {
         </button>
 
         {/* Trust */}
-        <p className={styles.note}>Secure payments · No hidden charges</p>
+        <p className={styles.note}>One-time payment · 30 days of access · No automatic renewal</p>
       </section>
     </div>
   );

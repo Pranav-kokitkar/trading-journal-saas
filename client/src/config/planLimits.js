@@ -19,7 +19,7 @@ export const PLAN_LIMITS = {
     MAX_TAGS: Infinity,
     MAX_STRATEGIES: Infinity,
     MAX_ACTIVE_RULES: Infinity,
-    MAX_COMPARE_DIMENSIONS: 7,
+    MAX_COMPARE_DIMENSIONS: 8,
     MAX_IMPORT_TRADES: Infinity,
   },
 };

@@ -1,12 +1,13 @@
 import React, { useState, useRef, useEffect } from "react";
 import styles from "./contact.module.css";
-import { Link } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { Navbar } from "../../Layout/Navbar";
 import { Footer } from "../../Layout/Footer";
 import { useAuth } from "../../../store/Auth";
 import toast from "react-hot-toast";
 
 export const Contact = () => {
+  const { pathname } = useLocation();
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -20,6 +21,32 @@ export const Contact = () => {
   const fileRef = useRef();
 
   const { isLoggedIn, user } = useAuth();
+
+  useEffect(() => {
+    if (pathname !== "/contact") return;
+
+    const title = "Contact Kyros Journal | Trading Journal Support";
+    const description =
+      "Contact Kyros Journal for help with your trading journal, trade analysis, and account experience.";
+    const canonical = "https://kyrosjournal.dev/contact";
+
+    document.title = title;
+
+    const setMeta = (selector, attribute, value) => {
+      const element = document.querySelector(selector);
+      if (element) element.setAttribute(attribute, value);
+    };
+
+    setMeta('meta[name="description"]', "content", description);
+    setMeta('meta[property="og:title"]', "content", title);
+    setMeta('meta[property="og:description"]', "content", description);
+    setMeta('meta[property="og:url"]', "content", canonical);
+    setMeta('meta[name="twitter:title"]', "content", title);
+    setMeta('meta[name="twitter:description"]', "content", description);
+
+    const canonicalLink = document.querySelector('link[rel="canonical"]');
+    if (canonicalLink) canonicalLink.setAttribute("href", canonical);
+  }, [pathname]);
 
   // ✅ Prefill form from user once when logged in
   useEffect(() => {
@@ -123,7 +150,7 @@ export const Contact = () => {
     <div className={`${styles.container} ${!isLoggedIn && styles.containerbg}`}>
       {!isLoggedIn ? <Navbar /> : ""}
 
-      <main className={styles.hero}>
+      <main className={`${styles.hero} ${!isLoggedIn ? styles.publicHero : ""}`}>
         <h2 className="app-page-title">
           Report an Issue or Get <span>Help</span>
         </h2>
@@ -132,7 +159,11 @@ export const Contact = () => {
           Describe your issue clearly — we’ll help you resolve it quickly.
         </p>
 
-        <form className={styles.form} onSubmit={handleSubmit} noValidate>
+        <form
+          className={`${styles.form} ${!isLoggedIn ? styles.publicForm : ""}`}
+          onSubmit={handleSubmit}
+          noValidate
+        >
           <div className={styles.row}>
             <label className={styles.field}>
               Name

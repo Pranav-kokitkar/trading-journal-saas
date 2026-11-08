@@ -19,13 +19,13 @@ const paymentSchema = new mongoose.Schema(
     },
 
     amount: {
-      type: Number, // stored in INR (not paise)
+      type: Number, // stored in major currency units, not subunits
       required: true,
     },
 
     currency: {
       type: String,
-      default: "INR",
+      default: "USD",
     },
 
     status: {
@@ -36,6 +36,9 @@ const paymentSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+paymentSchema.index({ paymentId: 1 }, { unique: true });
+paymentSchema.index({ orderId: 1 }, { unique: true });
 
 const Payment = mongoose.model("Payment", paymentSchema);
 

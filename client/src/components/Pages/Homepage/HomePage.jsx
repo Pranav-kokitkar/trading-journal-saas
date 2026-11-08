@@ -32,77 +32,141 @@ export const HomePage =()=> {
       </main>
 
       <section className={styles.contentSection}>
-        <div className={styles.sectionCard}>
-          <h2 className={styles.sectionTitle}>
-            Cut the trades that cost you. Keep the ones that pay.
-          </h2>
-          <p className={styles.sectionText}>
-            Most traders try to improve by doing more.
-            <br />
-            Professionals improve by eliminating what doesn’t work.
-          </p>
-        </div>
-
-        <div className={`${styles.sectionCard} ${styles.sectionWide}`}>
-          <h2 className={styles.sectionTitle}>
-            Know exactly where you’re weak.
-          </h2>
-          <ul className={styles.featureList}>
-            <li>We show you exactly when, where, and why you lose</li>
-            <li>Break down performance by pair, session, and trade type</li>
-            <li>Turn patterns into clear decisions</li>
-          </ul>
-        </div>
-
-        <div className={styles.sectionCard}>
-          <h2 className={styles.sectionTitle}>
-            Your data reveals what you’re doing wrong.
-          </h2>
-          <p className={styles.sectionText}>
-            Losing on GBP/USD during London session shorts?
-            <br />
-            <br />
-            We surface patterns like this automatically — so you can eliminate them and increase your win rate.
-          </p>
-
-          <div className={styles.dataBlock}>
-            <p className={styles.dataBlockPair}>GBP/USD — London Session — Short</p>
-            <p className={styles.dataBlockMetric}>
-              <span className={styles.dataMetricValue}>28%</span> Win Rate
-            </p>
-            <p className={styles.dataBlockMetric}>
-              <span className={`${styles.dataMetricValue} ${styles.dataMetricLoss}`}>-$420</span> PnL
-            </p>
-            <p className={styles.dataBlockInsight}>
-              → This setup is consistently <span className={styles.insightEmphasis}>losing</span>
+        <section className={styles.problemSection}>
+          <div className={styles.sectionIntro}>
+            <p className={styles.eyebrow}>The problem</p>
+            <h2 className={styles.sectionTitle}>
+              More trades don&apos;t necessarily mean better trading.
+            </h2>
+            <p className={styles.sectionText}>
+              Without a deliberate review process, trading decisions disappear
+              into a stream of entries and exits.
             </p>
           </div>
+          <div className={styles.problemList}>
+            <article className={styles.problemItem}>
+              <span className={styles.problemMarker}>01</span>
+              <div>
+                <h3>Decisions go unreviewed</h3>
+                <p>It is easy to take the next trade without examining the last one.</p>
+              </div>
+            </article>
+            <article className={styles.problemItem}>
+              <span className={styles.problemMarker}>02</span>
+              <div>
+                <h3>Mistakes become familiar</h3>
+                <p>Recurring errors stay invisible when your history is scattered.</p>
+              </div>
+            </article>
+            <article className={styles.problemItem}>
+              <span className={styles.problemMarker}>03</span>
+              <div>
+                <h3>Patterns stay theoretical</h3>
+                <p>Data only helps when it changes how you approach the next setup.</p>
+              </div>
+            </article>
+          </div>
+        </section>
 
-          <p className={styles.supportingLine}>
-            Every trade you eliminate improves your system.
-          </p>
-        </div>
+        <section className={styles.feedbackSection}>
+          <div className={styles.sectionIntro}>
+            <p className={styles.eyebrow}>The feedback loop</p>
+            <h2 className={styles.sectionTitle}>
+              Your trading history should teach you something.
+            </h2>
+            <p className={styles.sectionText}>
+              Kyros Journal turns each review into context for the next
+              decision, so your process can evolve with evidence.
+            </p>
+          </div>
+          <div className={styles.loopVisual} aria-label="Kyros Journal trading feedback loop">
+            <div className={styles.loopLine} />
+            <div className={styles.loopStep}>
+              <span>01</span>
+              <strong>Record</strong>
+              <small>Capture the trade and your reasoning.</small>
+            </div>
+            <div className={styles.loopStep}>
+              <span>02</span>
+              <strong>Review</strong>
+              <small>Look back at what actually happened.</small>
+            </div>
+            <div className={styles.loopStep}>
+              <span>03</span>
+              <strong>Learn</strong>
+              <small>Turn repeated signals into useful context.</small>
+            </div>
+            <div className={styles.loopStep}>
+              <span>04</span>
+              <strong>Decide</strong>
+              <small>Bring that context into the next setup.</small>
+            </div>
+          </div>
+        </section>
 
-        <div className={styles.sectionCard}>
-          <h2 className={styles.sectionTitle}>
-            This isn’t just a journal.
+        <section className={styles.workflowSection}>
+          <div className={styles.sectionIntro}>
+            <p className={styles.eyebrow}>A clearer process</p>
+            <h2 className={styles.sectionTitle}>How Kyros Journal works.</h2>
+          </div>
+          <div className={styles.workflow}>
+            <div className={styles.workflowRail} />
+            {[
+              ["01", "Record", "Capture your trades and the reasoning behind them while the decisions are fresh."],
+              ["02", "Analyze", "Review performance in context instead of relying on memory or isolated outcomes."],
+              ["03", "Identify", "Find recurring strengths, weaknesses, and patterns across your trading history."],
+              ["04", "Refine", "Use historical evidence to improve the process behind your next decision."],
+            ].map(([number, title, description]) => (
+              <article className={styles.workflowStep} key={number}>
+                <span className={styles.workflowNumber}>{number}</span>
+                <div>
+                  <h3>{title}</h3>
+                  <p>{description}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className={styles.showcaseSection}>
+          <div className={styles.showcaseCopy}>
+            <p className={styles.eyebrow}>A glimpse inside</p>
+            <h2 className={styles.sectionTitle}>See the decisions behind the data.</h2>
+            <p className={styles.sectionText}>
+              Bring your journal, performance context, and recurring patterns
+              into one place built for thoughtful review.
+            </p>
+            <Link to="/features" className={styles.secondaryBtn}>
+              Explore Features
+            </Link>
+          </div>
+          <div className={styles.showcaseFrame}>
+            <img
+              src="/features/dashboard.png"
+              alt="Kyros Journal trading dashboard with performance overview"
+              loading="lazy"
+            />
+          </div>
+        </section>
+
+        <section className={styles.finalCtaSection}>
+          <p className={styles.eyebrow}>Build a better review habit</p>
+          <h2 className={styles.finalCtaTitle}>
+            Stop guessing. <span>Start understanding your trading.</span>
           </h2>
-          <p className={styles.sectionText}>
-            It’s a decision-filtering system designed to remove weak trades and refine your strategy over time.
-          </p>
-        </div>
-
-        <div className={styles.finalCtaSection}>
           <p className={styles.finalCtaText}>
-            Stop tracking trades. <span>Start eliminating mistakes.</span>
+            Record what happened, review why it happened, and make your next
+            decision with more context.
           </p>
-          <Link to="/register" className={styles.primaryBtn}>
-            Refine Your Strategy
-          </Link>
-          <Link to="/features" className={styles.secondaryBtn}>
-            Explore Features
-          </Link>
-        </div>
+          <div className={styles.cta}>
+            <Link to="/register" className={styles.primaryBtn}>
+              Start Free
+            </Link>
+            <Link to="/features" className={styles.secondaryBtn}>
+              Explore Features
+            </Link>
+          </div>
+        </section>
       </section>
 
       <Footer/>
