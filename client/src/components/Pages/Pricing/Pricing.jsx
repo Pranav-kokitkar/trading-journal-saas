@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import { Navbar } from "../../Layout/Navbar";
 import { Footer } from "../../Layout/Footer";
+import { Seo } from "../../Seo";
 import { useAuth } from "../../../store/Auth";
 import { GLOBAL_PRO_PRICING, fetchPricing, formatLimit } from "../../../config/pricing";
 import { PLAN_LIMITS } from "../../../config/planLimits";
@@ -37,7 +38,6 @@ export const Pricing = () => {
   const [isStartingPayment, setIsStartingPayment] = useState(false);
 
   useEffect(() => {
-    document.title = "Pricing | Kyros Journal";
     fetchPricing()
       .then((data) => setPricing(data.pricing || GLOBAL_PRO_PRICING))
       .catch(() => setPricing(GLOBAL_PRO_PRICING))
@@ -92,6 +92,7 @@ export const Pricing = () => {
 
   return (
     <div className={styles.page}>
+      <Seo page="pricing" />
       <Navbar />
       <main>
         <section className={styles.hero}>

@@ -5,6 +5,7 @@ import { useAuth } from "../../../store/Auth";
 import toast from "react-hot-toast";
 import { SkeletonInput } from "../../ui/skeleton/Skeleton";
 import { API_BASE_URL } from "../../../config/api";
+import { Seo } from "../../Seo";
 
 export const Login = () => {
   const [user, setUser] = useState({
@@ -74,6 +75,7 @@ export const Login = () => {
 
   return (
     <div className={styles.container}>
+      <Seo page="login" />
       <Link to="/" className={styles.brandLink} aria-label="Kyros Journal home">
         <img src="/favicon2.ico" alt="Kyros Journal" className={styles.brandLogo} />
       </Link>

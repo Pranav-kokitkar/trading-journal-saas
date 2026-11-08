@@ -2,6 +2,7 @@ import { Outlet } from "react-router-dom";
 import styles from "../../Layout/Layout.module.css";
 import { AdminSidebar } from "../adminSidebar/AdminSidebar";
 import { useEffect, useState } from "react";
+import { Seo } from "../../Seo";
 
 export const AdminLayout = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -25,6 +26,7 @@ export const AdminLayout = () => {
 
   return (
     <div className={styles.layout}>
+      <Seo page="private" />
       {/* Mobile Header */}
       <header className={styles.mobileHeader}>
         <button

@@ -5,6 +5,7 @@ import styles from "./Layout.module.css";
 import { UpgradeProModal } from "../modals/UpgradeProModal/UpgradeProModal";
 import { useAuth } from "../../store/Auth";
 import { CreateAccModal } from "../modals/CreateAccModal/CreateAccModal";
+import { Seo } from "../Seo";
 
 export const Layout = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -66,6 +67,7 @@ export const Layout = () => {
 
   return (
     <div className={`${styles.layout} ${location.pathname === "/app/add-trade" ? styles.addTradeLayout : ""}`}>
+      <Seo page="private" />
       {/* Mobile Header - Always render, CSS controls visibility */}
       <header className={styles.mobileHeader}>
         <button

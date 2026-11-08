@@ -3,10 +3,12 @@ import styles from "./Homepage.module.css";
 import { Link } from "react-router-dom";
 import { Navbar } from "../../Layout/Navbar";
 import { Footer } from "../../Layout/Footer";
+import { Seo } from "../../Seo";
 
 export const HomePage =()=> {
   return (
     <div className={styles.container}>
+      <Seo page="home" />
       <Navbar/>
 
       <main className={styles.hero}>

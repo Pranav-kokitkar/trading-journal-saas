@@ -1,7 +1,8 @@
-import { createElement, useEffect } from "react";
+import { createElement } from "react";
 import { Link } from "react-router-dom";
 import { Footer } from "../../Layout/Footer";
 import { Navbar } from "../../Layout/Navbar";
+import { Seo } from "../../Seo";
 import { FaBookOpen, FaChartLine, FaShieldAlt, FaTags } from "react-icons/fa";
 import styles from "./Features.module.css";
 
@@ -81,31 +82,10 @@ const featureGroups = [
   },
 ];
 
-const setMeta = (selector, attribute, value) => {
-  const element = document.querySelector(selector);
-  if (element) element.setAttribute(attribute, value);
-};
-
 export const Features = () => {
-  useEffect(() => {
-    const title = "Features | Kyros Journal";
-    const description =
-      "Explore Kyros Journal features for recording trades, analyzing performance, managing strategies, tracking rules, and reviewing your trading decisions.";
-    const canonical = "https://kyrosjournal.dev/features";
-
-    document.title = title;
-    setMeta('meta[name="description"]', "content", description);
-    setMeta('meta[property="og:title"]', "content", title);
-    setMeta('meta[property="og:description"]', "content", description);
-    setMeta('meta[property="og:url"]', "content", canonical);
-    setMeta('meta[name="twitter:title"]', "content", title);
-    setMeta('meta[name="twitter:description"]', "content", description);
-    const canonicalLink = document.querySelector('link[rel="canonical"]');
-    if (canonicalLink) canonicalLink.setAttribute("href", canonical);
-  }, []);
-
   return (
     <div className={styles.container}>
+      <Seo page="features" />
       <Navbar />
       <main>
         <section className={styles.hero}>

@@ -5,6 +5,7 @@ import { useAuth } from "../../../store/Auth";
 import { toastHelper } from "../../../utils/toastHelper";
 import { SkeletonInput } from "../../ui/skeleton/Skeleton";
 import { API_BASE_URL } from "../../../config/api";
+import { Seo } from "../../Seo";
 
 export const Register = () => {
   const [user, setUser] = useState({
@@ -82,6 +83,7 @@ export const Register = () => {
 
   return (
     <div className={styles.container}>
+      <Seo page="register" />
       <Link to="/" className={styles.brandLink} aria-label="Kyros Journal home">
         <img src="/favicon2.ico" alt="Kyros Journal" className={styles.brandLogo} />
       </Link>
