@@ -10,7 +10,12 @@ const formatDuration = (tradeData) => {
   return `${(minutes / 60).toFixed(minutes >= 240 ? 0 : 1)}h`;
 };
 
-export const TradeCard = ({ savedTrade, currentPage = 1, onTradeClick }) => {
+export const TradeCard = ({
+  savedTrade,
+  currentPage = 1,
+  onTradeClick,
+  unrealizedMetrics = {},
+}) => {
 
   if (!savedTrade || savedTrade.length === 0)
     return <p className={styles.notrades}>No trades</p>;
@@ -53,6 +58,8 @@ export const TradeCard = ({ savedTrade, currentPage = 1, onTradeClick }) => {
           .trim();
         const isBacktestTrade = normalizedTradeMode === "backtest";
         const isMissedTrade = normalizedStatus === "missed";
+        const metricKey = tradeData._id ?? tradeData.id ?? tradeData.tradeNumber ?? index;
+        const unrealizedMetric = unrealizedMetrics[String(metricKey)];
 
         const cardContent = (
             <div className={styles.tradecard}>
@@ -104,6 +111,34 @@ export const TradeCard = ({ savedTrade, currentPage = 1, onTradeClick }) => {
                   </div>
                   <span className={tradeData.pnl >= 0 ? styles.pnlPositive : styles.pnlNegative}>{pnlValue}</span>
                 </div>
+                {normalizedStatus === "live" && (
+                  <div className={styles.unrealizedMetrics}>
+                    <span>
+                      Unrealized P&amp;L{" "}
+                      <strong
+                        className={
+                          unrealizedMetric?.pnl > 0
+                            ? styles.pnlPositive
+                            : unrealizedMetric?.pnl < 0
+                              ? styles.pnlNegative
+                              : styles.pnlNeutral
+                        }
+                      >
+                        {Number.isFinite(unrealizedMetric?.pnl)
+                          ? `${unrealizedMetric.pnl < 0 ? "-$" : "$"}${Math.abs(unrealizedMetric.pnl).toFixed(2)}`
+                          : "—"}
+                      </strong>
+                    </span>
+                    <span>
+                      Unrealized R{" "}
+                      <strong>
+                        {Number.isFinite(unrealizedMetric?.r)
+                          ? `${unrealizedMetric.r.toFixed(2)}R`
+                          : "—"}
+                      </strong>
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
         );

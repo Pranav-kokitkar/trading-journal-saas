@@ -19,7 +19,14 @@ const formatMoney = (value) => {
 
 const getTradeId = (trade) => trade?.id ?? trade?._id ?? trade?.tradeNumber;
 
-export const TradeHistoryTradeModal = ({ trade, onClose, page, returnTo = "/app/trade-history", returnFilters }) => {
+export const TradeHistoryTradeModal = ({
+  trade,
+  onClose,
+  page,
+  returnTo = "/app/trade-history",
+  returnFilters,
+  unrealizedMetric,
+}) => {
   const navigate = useNavigate();
   useBodyScrollLock(Boolean(trade));
 
@@ -116,6 +123,35 @@ export const TradeHistoryTradeModal = ({ trade, onClose, page, returnTo = "/app/
                   {formatMoney(trade.pnl)}
                 </span>
               </div>
+
+              {isLiveTrade && (
+                <>
+                  <div className={styles.modalMetricCard}>
+                    <span className={styles.modalMetricLabel}>Unrealized P&amp;L</span>
+                    <span
+                      className={`${styles.modalMetricValue} ${
+                        unrealizedMetric?.pnl > 0
+                          ? styles.pnlPositive
+                          : unrealizedMetric?.pnl < 0
+                            ? styles.pnlNegative
+                            : styles.pnlNeutral
+                      }`}
+                    >
+                      {Number.isFinite(unrealizedMetric?.pnl)
+                        ? formatMoney(unrealizedMetric.pnl)
+                        : "—"}
+                    </span>
+                  </div>
+                  <div className={styles.modalMetricCard}>
+                    <span className={styles.modalMetricLabel}>Unrealized R</span>
+                    <span className={styles.modalMetricValue}>
+                      {Number.isFinite(unrealizedMetric?.r)
+                        ? `${unrealizedMetric.r.toFixed(2)}R`
+                        : "—"}
+                    </span>
+                  </div>
+                </>
+              )}
 
               <div className={styles.modalMetricCard}>
                 <span className={styles.modalMetricLabel}>RR</span>

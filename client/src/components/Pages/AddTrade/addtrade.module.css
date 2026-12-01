@@ -160,6 +160,73 @@
   margin-bottom: 1rem;
 }
 
+.instrumentSearchControl {
+  position: relative;
+}
+
+.instrumentOptions {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  right: 0;
+  max-height: 18rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  background: var(--surface-card-strong);
+  box-shadow: var(--shadow-card);
+}
+
+.instrumentOption {
+  display: grid;
+  width: 100%;
+  gap: 0.3rem;
+  padding: 0.7rem 0.85rem;
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.instrumentOption:hover,
+.instrumentOption:focus-visible {
+  outline: none;
+  background: var(--accent-subtle);
+}
+
+.instrumentOptionHeading {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+}
+
+.instrumentOptionHeading span,
+.instrumentOption small,
+.instrumentHelp,
+.instrumentNoResults {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.instrumentOption small {
+  overflow-wrap: anywhere;
+}
+
+.instrumentHelp {
+  margin: 0.45rem 0 0;
+  line-height: 1.45;
+}
+
+.instrumentNoResults {
+  margin: 0;
+  padding: 0.75rem 0.85rem;
+  line-height: 1.45;
+}
+
 .inputGroup label {
   margin-bottom: 0.4rem;
   font-size: 0.8rem;

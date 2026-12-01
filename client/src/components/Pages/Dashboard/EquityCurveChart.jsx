@@ -1,5 +1,5 @@
 // src/components/Pages/Dashboard/EquityCurveChart.jsx
-import React, { useContext } from "react";
+import React from "react";
 import styles from "./dashboard.module.css";
 import {
   LineChart,
@@ -11,7 +11,6 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { getEquityCurveData } from "../../../utils/chartData";
-import { PerformanceContext } from "../../../context/PerformanceContext";
 
 const chartVar = (name, fallback) => {
   if (typeof window === "undefined") return fallback;
@@ -21,15 +20,22 @@ const chartVar = (name, fallback) => {
   return value || fallback;
 };
 
+const formatAxisCurrency = (value) => {
+  const amount = Math.round(Number(value) || 0);
+  return `${amount < 0 ? "-$" : "$"}${Math.abs(amount).toLocaleString("en-US")}`;
+};
+
 const EquityCurveChart = ({ trades }) => {
   const data = getEquityCurveData(trades);
-  const { performance } = useContext(PerformanceContext);
 
   if (data.length === 0) {
-    return <p>No trades available for equity curve chart.</p>;
+    return <p>No historical balance data available.</p>;
   }
 
   const showDots = data.length <= 50;
+  const balances = data.map((point) => point.y);
+  const highestBalance = Math.max(...balances);
+  const lowestBalance = Math.min(...balances);
 
   return (
     <div className={styles.chartcontainer}>
@@ -63,6 +69,7 @@ const EquityCurveChart = ({ trades }) => {
             tickMargin={8}
             axisLine={false}
             tickLine={false}
+            tickFormatter={formatAxisCurrency}
             domain={["auto", "auto"]}
           />
           <Tooltip
@@ -72,7 +79,9 @@ const EquityCurveChart = ({ trades }) => {
               borderRadius: "12px",
             }}
             formatter={(value) => [`$${Number(value || 0).toFixed(2)}`, "Balance"]}
-            labelFormatter={(label) => `Trade #${label}`}
+            labelFormatter={(label, payload) =>
+              payload?.[0]?.payload?.label || `Trade #${label}`
+            }
           />
           <Line
             type="monotone"
@@ -88,11 +97,11 @@ const EquityCurveChart = ({ trades }) => {
       <div className={styles.statsGrid}>
         <div className={styles.statCard}>
           <p className={styles.statLabel}>Highest Balance</p>
-          <p className={styles.statValue}>${Number(performance.highestBalance || 0).toFixed(2)}</p>
+          <p className={styles.statValue}>${highestBalance.toFixed(2)}</p>
         </div>
         <div className={styles.statCard}>
           <p className={styles.statLabel}>Lowest Balance</p>
-          <p className={styles.statValue}>${Number(performance.lowestBalance || 0).toFixed(2)}</p>
+          <p className={styles.statValue}>${lowestBalance.toFixed(2)}</p>
         </div>
       </div>
     </div>

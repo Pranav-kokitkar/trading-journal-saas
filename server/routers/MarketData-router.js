@@ -1,14 +1,252 @@
 const express = require("express");
+const mongoose = require("mongoose");
+const { marketPriceService } = require("../services/market-price-service");
+const authMiddleware = require("../middleware/auth-middleware");
+const Trade = require("../models/trade-model");
+const { calculateTradeExcursion } = require("../services/trade-excursion-service");
 
 const router = express.Router();
-
-const BINANCE_BASE_URL = "https://api.binance.com/api/v3";
-const YAHOO_BASE_URL = "https://query1.finance.yahoo.com/v8/finance/chart";
 
 const isFiniteNumber = (value) => {
   const numeric = Number(value);
   return Number.isFinite(numeric);
 };
+
+const timestampOrNull = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  const timestamp =
+    value instanceof Date
+      ? value.getTime()
+      : typeof value === "string" && !/^\d+(\.\d+)?$/.test(value.trim())
+        ? Date.parse(value)
+        : Number(value);
+  if (!Number.isFinite(timestamp)) return null;
+  return timestamp < 100_000_000_000 ? timestamp * 1000 : timestamp;
+};
+
+const instrumentKey = (instrument) =>
+  `${String(instrument?.marketType || "").trim().toLowerCase()}|${String(
+    instrument?.symbol || "",
+  )
+    .trim()
+    .toUpperCase()}`;
+
+const persistExcursions = async (references, userId, prices) => {
+  const uniqueReferences = [
+    ...new Map(
+      references.map((reference) => [reference.tradeId, reference]),
+    ).values(),
+  ];
+  if (
+    uniqueReferences.length > 500 ||
+    uniqueReferences.some(({ tradeId }) => !mongoose.Types.ObjectId.isValid(tradeId))
+  ) {
+    const error = new Error("Invalid trade references");
+    error.status = 400;
+    throw error;
+  }
+
+  const tradeQuery = {
+    _id: { $in: uniqueReferences.map(({ tradeId }) => tradeId) },
+    userId,
+    tradeStatus: "live",
+    deleted: { $ne: true },
+  };
+  const trades = await Trade.find(tradeQuery).lean();
+  const quotesByInstrument = new Map(
+    prices.map((quote) => [instrumentKey(quote), quote]),
+  );
+  const tradesByInstrument = new Map();
+  for (const trade of trades) {
+    const key = instrumentKey(trade);
+    if (!tradesByInstrument.has(key)) tradesByInstrument.set(key, []);
+    tradesByInstrument.get(key).push(trade);
+  }
+  const candlesByTrade = new Map();
+  for (const [key, instrumentTrades] of tradesByInstrument) {
+    const quote = quotesByInstrument.get(key);
+    if (
+      quote?.available !== true ||
+      typeof marketPriceService.getExcursionCandles !== "function"
+    ) {
+      continue;
+    }
+    const startTimes = instrumentTrades
+      .map(
+        (trade) =>
+          timestampOrNull(trade.excursions?.candleAsOf) ??
+          timestampOrNull(trade.entryTime ?? trade.dateTime),
+      )
+      .filter((timestamp) => timestamp !== null);
+    const endTime = timestampOrNull(quote.asOf);
+    if (!startTimes.length || endTime === null) continue;
+    const candlePollIsDue = instrumentTrades.some((trade) => {
+      const intervalSeconds = Number(
+        trade.excursions?.candleIntervalSeconds,
+      );
+      if (!Number.isFinite(intervalSeconds) || intervalSeconds <= 0) {
+        return true;
+      }
+      const cursor =
+        timestampOrNull(trade.excursions?.candleAsOf) ??
+        timestampOrNull(trade.entryTime ?? trade.dateTime);
+      if (cursor === null) return true;
+      const intervalMs = intervalSeconds * 1000;
+      const nextCompleteCandleEnd =
+        (Math.floor(cursor / intervalMs) + 1) * intervalMs;
+      return endTime >= nextCompleteCandleEnd;
+    });
+    if (!candlePollIsDue) continue;
+
+    try {
+      const history = await marketPriceService.getExcursionCandles(
+        instrumentTrades[0],
+        Math.min(...startTimes),
+        endTime,
+      );
+      if (history?.available === true) {
+        for (const trade of instrumentTrades) {
+          candlesByTrade.set(String(trade._id), history);
+        }
+      }
+    } catch (error) {
+      console.warn(
+        `Excursion candle lookup failed for ${instrumentTrades[0].symbol}:`,
+        error.message,
+      );
+    }
+  }
+
+  for (const trade of trades) {
+    const quote = quotesByInstrument.get(instrumentKey(trade));
+    if (quote?.available !== true) continue;
+    const history = candlesByTrade.get(String(trade._id));
+    const trackingQuote = history
+      ? {
+          ...quote,
+          candles: history.candles,
+          candleIntervalSeconds: history.intervalSeconds,
+        }
+      : quote;
+
+    let current = trade;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const existing = current.excursions || null;
+      const next = calculateTradeExcursion(current, trackingQuote, existing);
+      if (!next) break;
+      const previousAsOf = existing?.asOf ?? null;
+      const previousCandleAsOf = timestampOrNull(existing?.candleAsOf);
+      const nextCandleAsOf = timestampOrNull(next.candleAsOf);
+      const candleAdvanced =
+        nextCandleAsOf !== null &&
+        (previousCandleAsOf === null ||
+          nextCandleAsOf > previousCandleAsOf);
+      const changedFields = [
+        "maxFavorablePrice",
+        "maxAdversePrice",
+        "mfePoints",
+        "maePoints",
+        "mfePips",
+        "maePips",
+        "mfeR",
+        "maeR",
+        "mfePnl",
+        "maePnl",
+        "candleIntervalSeconds",
+      ];
+      const changed = changedFields.some(
+        (field) => (next[field] ?? null) !== (existing?.[field] ?? null),
+      ) || candleAdvanced;
+      if (!changed) break;
+      if (previousAsOf) {
+        const nextAsOf = new Date(next.asOf).getTime();
+        const previousAsOfMs = new Date(previousAsOf).getTime();
+        if (nextAsOf < previousAsOfMs) next.asOf = new Date(previousAsOfMs);
+      }
+      const saved = await Trade.findOneAndUpdate(
+        {
+          _id: current._id,
+          userId,
+          accountId: current.accountId,
+          tradeStatus: "live",
+          deleted: { $ne: true },
+          "excursions.asOf": previousAsOf,
+        },
+        { $set: { excursions: next } },
+        { new: true },
+      )
+        .select("_id")
+        .lean();
+      if (saved) break;
+
+      current = await Trade.findOne({
+        _id: current._id,
+        userId,
+        accountId: current.accountId,
+        tradeStatus: "live",
+        deleted: { $ne: true },
+      }).lean();
+      if (!current) break;
+    }
+  }
+
+  const persisted = await Trade.find({
+    _id: { $in: uniqueReferences.map(({ tradeId }) => tradeId) },
+    userId,
+    deleted: { $ne: true },
+  })
+    .select("_id excursions")
+    .lean();
+  return persisted.map((trade) => ({
+    tradeId: String(trade._id),
+    excursion: trade.excursions || null,
+  }));
+};
+
+router.post(
+  "/prices",
+  (req, res, next) => {
+    if (Array.isArray(req.body?.trades) && req.body.trades.length > 0) {
+      return authMiddleware(req, res, next);
+    }
+    return next();
+  },
+  async (req, res, next) => {
+    try {
+      const instruments = req.body?.instruments;
+      if (
+        !Array.isArray(instruments) ||
+        instruments.length === 0 ||
+        instruments.length > 25
+      ) {
+        return res.status(400).json({
+          message: "Provide between 1 and 25 instruments",
+        });
+      }
+
+      const prices = await marketPriceService.getPrices(instruments);
+      const tradeReferences = Array.isArray(req.body?.trades)
+        ? req.body.trades.map((reference) => ({
+            tradeId: String(reference?.tradeId ?? ""),
+          }))
+        : [];
+      const excursions = tradeReferences.length
+        ? await persistExcursions(
+            tradeReferences,
+            req.user?.id || req.user?._id,
+            prices,
+          )
+        : [];
+
+      return res.json({ prices, excursions });
+    } catch (error) {
+      if (error.status) {
+        return res.status(error.status).json({ message: error.message });
+      }
+      return next(error);
+    }
+  },
+);
 
 router.get("/binance/klines", async (req, res, next) => {
   try {
@@ -26,38 +264,18 @@ router.get("/binance/klines", async (req, res, next) => {
       });
     }
 
-    const query = new URLSearchParams({
-      symbol: String(symbol).toUpperCase(),
-      interval: String(interval),
-      startTime: String(Math.max(0, Number(startTime))),
-      endTime: String(Math.max(0, Number(endTime))),
-      limit: String(
-        Number.isFinite(Number(limit))
-          ? Math.min(1000, Math.max(1, Number(limit)))
-          : 500,
-      ),
+    const candles = await marketPriceService.fetchBinanceCandles({
+      symbol,
+      interval,
+      startTime,
+      endTime,
+      limit,
     });
-
-    const response = await fetch(
-      `${BINANCE_BASE_URL}/klines?${query.toString()}`,
-      {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-        },
-      },
-    );
-
-    if (!response.ok) {
-      const details = await response.text().catch(() => "");
-      return res.status(response.status).json({
-        message: details || "Failed to fetch Binance candles",
-      });
-    }
-
-    const candles = await response.json();
     return res.json({ candles });
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ message: error.message });
+    }
     return next(error);
   }
 });
@@ -78,57 +296,20 @@ router.get("/yahoo/chart", async (req, res, next) => {
       });
     }
 
-    const query = new URLSearchParams({
-      period1: String(Math.max(0, Number(period1))),
-      period2: String(Math.max(0, Number(period2))),
-      interval: String(interval),
-      includePrePost: "false",
-      events: "div,splits",
+    const result = await marketPriceService.fetchYahooCandles({
+      symbol,
+      interval,
+      startTime: Number(period1) * 1000,
+      endTime: Number(period2) * 1000,
     });
-
-    const response = await fetch(
-      `${YAHOO_BASE_URL}/${encodeURIComponent(String(symbol))}?${query.toString()}`,
-      {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          "User-Agent": "Mozilla/5.0",
-        },
-      },
-    );
-
-    if (!response.ok) {
-      const details = await response.text().catch(() => "");
-      return res.status(response.status).json({
-        message: details || "Failed to fetch Yahoo candles",
-      });
-    }
-
-    const data = await response.json();
-    const result = data?.chart?.result?.[0];
-    const quote = result?.indicators?.quote?.[0];
-    const timestamps = result?.timestamp || [];
-
-    const candles = timestamps
-      .map((timestamp, index) => ({
-        time: Number(timestamp),
-        open: Number(quote?.open?.[index]),
-        high: Number(quote?.high?.[index]),
-        low: Number(quote?.low?.[index]),
-        close: Number(quote?.close?.[index]),
-        volume: Number(quote?.volume?.[index] ?? 0),
-      }))
-      .filter(
-        (candle) =>
-          Number.isFinite(candle.time) &&
-          Number.isFinite(candle.open) &&
-          Number.isFinite(candle.high) &&
-          Number.isFinite(candle.low) &&
-          Number.isFinite(candle.close),
-      );
-
-    return res.json({ candles });
+    return res.json({
+      candles: result.candles,
+      currency: result.currency,
+    });
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ message: error.message });
+    }
     return next(error);
   }
 });

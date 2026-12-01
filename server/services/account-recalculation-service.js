@@ -61,7 +61,7 @@ const recalculateAccountTrades = async ({ userId, accountId }) => {
           update: {
             $set: {
               balanceAfterTrade: runningBalance,
-              tradeNumber: index + 1,
+              tradeNumber: isCapitalTrade(trade) ? includedTradeCount : 0,
             },
           },
         },

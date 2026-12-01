@@ -3,7 +3,7 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import styles from "./Trade.module.css";
 import { useContext, useState, useEffect, useRef, useMemo } from "react";
 import { CloseTrade } from "./CloseTrade";
-import { calculateTradeOnExit } from "../../../utils/tradeUtils";
+import { calculateTradeOnExit, calculateTradeValues } from "../../../utils/tradeUtils";
 import { TradeContext, useTrades } from "../../../store/TradeContext";
 import { useAuth } from "../../../store/Auth";
 import { toastHelper } from "../../../utils/toastHelper";
@@ -11,10 +11,18 @@ import { AccountContext } from "../../../context/AccountContext";
 import { ConfirmationModal } from "../../modals/ConfirmationModal/ConfirmationModal";
 import { SkeletonCard, SkeletonText } from "../../ui/skeleton/Skeleton";
 import { TradeChart } from "../../trade/TradeChart";
+import { useHistoricalCandles } from "../../../hooks/useHistoricalCandles";
 import { formatDateTimeUtc } from "../../../utils/formatDateTimeUtc";
 import { getMaxScreenshots } from "../../../config/planLimits";
 import { API_BASE_URL } from "../../../config/api";
 import { FaTrash } from "react-icons/fa";
+import { useUnrealizedMetrics } from "../../../hooks/useUnrealizedMetrics";
+import { getRecordedBalanceAfterTrade } from "../../../utils/tradeBalance";
+import { getHistoricalIntervalSeconds } from "../../../utils/binanceDatafeed";
+import {
+  calculateExcursionRValues,
+  calculateHistoricalExcursionMetrics,
+} from "../../../utils/unrealizedMetrics";
 
 const formatDuration = (trade) => {
   if (trade?.durationText) return trade.durationText;
@@ -144,6 +152,49 @@ export const Trade = () => {
 
   // Use trade from context if available, otherwise fall back to fetchedTrade
   const trade = fetchedTrade || contextTrade;
+  const isLiveTrade = String(trade?.tradeStatus || "").toLowerCase() === "live";
+  const unrealizedMetrics = useUnrealizedMetrics(trade ? [trade] : []);
+  const unrealizedMetric = trade
+    ? unrealizedMetrics[String(trade._id ?? trade.id ?? trade.tradeNumber)]
+    : null;
+  const hasSavedExcursions = Boolean(trade?.excursions?.asOf);
+  const shouldLoadExcursionHistory = Boolean(
+    trade &&
+      !isLiveTrade &&
+      String(trade.tradeStatus || "").toLowerCase() !== "missed" &&
+      trade.exitTime &&
+      !hasSavedExcursions,
+  );
+  const {
+    candles: excursionCandles,
+    metadata: excursionMetadata,
+  } = useHistoricalCandles(
+    trade,
+    shouldLoadExcursionHistory,
+    "1M",
+    { strictExitWindow: true },
+  );
+  const historicalExcursionMetrics = useMemo(
+    () => {
+      if (!shouldLoadExcursionHistory) return null;
+      const intervalSeconds = getHistoricalIntervalSeconds(
+        excursionMetadata?.interval,
+      );
+      return intervalSeconds === null
+        ? null
+        : calculateHistoricalExcursionMetrics(
+            trade,
+            excursionCandles,
+            intervalSeconds,
+          );
+    },
+    [
+      excursionCandles,
+      excursionMetadata?.interval,
+      shouldLoadExcursionHistory,
+      trade,
+    ],
+  );
   const tradeScreenshots = useMemo(
     () => (Array.isArray(trade?.screenshots) ? trade.screenshots : []),
     [trade?.screenshots],
@@ -345,11 +396,17 @@ export const Trade = () => {
 
     setIsLoading(true);
     try {
-      const updatedTrade = calculateTradeOnExit({
-        trade,
-        exitLevels,
-        accountBalance: accountDetails?.currentBalance ?? 0,
-      });
+      const updatedTrade =
+        tradeStatus === "missed"
+          ? calculateTradeValues({
+              trade: { ...trade, tradeStatus: "missed", exitedPrice: exitLevels },
+              accountBalance: accountDetails?.currentBalance ?? 0,
+            })
+          : calculateTradeOnExit({
+              trade,
+              exitLevels,
+              accountBalance: accountDetails?.currentBalance ?? 0,
+            });
 
       if (!updatedTrade) {
         throw new Error("Calculation failed");
@@ -388,6 +445,7 @@ export const Trade = () => {
         rr,
         tradeResult,
         balanceAfterTrade,
+        tradeStatus,
       );
 
       if (!closedTrade) {
@@ -535,7 +593,16 @@ export const Trade = () => {
         ? "negative"
         : "neutral"
     : "neutral";
-  const isLiveTrade = String(trade?.tradeStatus || "").toLowerCase() === "live";
+  const excursionMetrics = isLiveTrade
+    ? unrealizedMetric?.excursion
+    : hasSavedExcursions
+      ? trade?.excursions
+      : historicalExcursionMetrics;
+  const excursionRValues = calculateExcursionRValues(
+    trade,
+    excursionMetrics,
+  );
+  const recordedBalanceAfterTrade = getRecordedBalanceAfterTrade(trade);
   const resultValue = String(trade?.tradeResult || "").toLowerCase();
   const resultColor = isLiveTrade
     ? "neutral"
@@ -1042,12 +1109,88 @@ export const Trade = () => {
                 <span className={styles.metricValue}>1:{trade.rr || 0}</span>
               </div>
               <div className={styles.metricCard}>
+                <span className={styles.metricLabel}>
+                  MFE ({excursionMetrics?.unit || "points"})
+                </span>
+                <span className={styles.metricValue}>
+                  {Number.isFinite(excursionMetrics?.mfePips)
+                    ? excursionMetrics.mfePips.toFixed(1)
+                    : Number.isFinite(excursionMetrics?.mfePoints)
+                      ? excursionMetrics.mfePoints.toFixed(2)
+                      : "Unavailable"}
+                </span>
+              </div>
+              <div className={styles.metricCard}>
+                <span className={styles.metricLabel}>MFE R</span>
+                <span className={styles.metricValue}>
+                  {Number.isFinite(excursionRValues.mfeR)
+                    ? `${excursionRValues.mfeR.toFixed(2)}R`
+                    : "Unavailable"}
+                </span>
+              </div>
+              <div className={styles.metricCard}>
+                <span className={styles.metricLabel}>
+                  MAE ({excursionMetrics?.unit || "points"})
+                </span>
+                <span className={styles.metricValue}>
+                  {Number.isFinite(excursionMetrics?.maePips)
+                    ? excursionMetrics.maePips.toFixed(1)
+                    : Number.isFinite(excursionMetrics?.maePoints)
+                      ? excursionMetrics.maePoints.toFixed(2)
+                      : "Unavailable"}
+                </span>
+              </div>
+              <div className={styles.metricCard}>
+                <span className={styles.metricLabel}>MAE R</span>
+                <span className={styles.metricValue}>
+                  {Number.isFinite(excursionRValues.maeR)
+                    ? `${excursionRValues.maeR.toFixed(2)}R`
+                    : "Unavailable"}
+                </span>
+              </div>
+              <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>PnL</span>
                 <span className={`${styles.metricValue} ${styles[pnlColor]}`}>{formatCurrency(trade.pnl)}</span>
               </div>
+              {isLiveTrade && (
+                <>
+                  <div className={styles.metricCard}>
+                    <span className={styles.metricLabel}>Unrealized P&amp;L</span>
+                    <span
+                      className={`${styles.metricValue} ${
+                        Number.isFinite(unrealizedMetric?.pnl)
+                          ? styles[
+                              unrealizedMetric.pnl > 0
+                                ? "positive"
+                                : unrealizedMetric.pnl < 0
+                                  ? "negative"
+                                  : "neutral"
+                            ]
+                          : ""
+                      }`}
+                    >
+                      {Number.isFinite(unrealizedMetric?.pnl)
+                        ? formatCurrency(unrealizedMetric.pnl)
+                        : "—"}
+                    </span>
+                  </div>
+                  <div className={styles.metricCard}>
+                    <span className={styles.metricLabel}>Unrealized R</span>
+                    <span className={styles.metricValue}>
+                      {Number.isFinite(unrealizedMetric?.r)
+                        ? `${unrealizedMetric.r.toFixed(2)}R`
+                        : "—"}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>Balance After</span>
-                <span className={styles.metricValue}>{formatCurrency(trade.balanceAfterTrade)}</span>
+                <span className={styles.metricValue}>
+                  {recordedBalanceAfterTrade === null
+                    ? "—"
+                    : formatCurrency(recordedBalanceAfterTrade)}
+                </span>
               </div>
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>Result</span>
@@ -1481,6 +1624,17 @@ export const Trade = () => {
               className={styles.closeTrade}
             >
               Close Trade
+            </button>
+          )}
+          {trade.tradeStatus === "missed" && (
+            <button
+              onClick={() => {
+                setTradeStatus("missed");
+                setCloseTrade(true);
+              }}
+              className={styles.closeTrade}
+            >
+              Enter Hypothetical Exit
             </button>
           )}
         </div>

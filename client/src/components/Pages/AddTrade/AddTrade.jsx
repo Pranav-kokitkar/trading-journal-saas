@@ -10,12 +10,19 @@ import { useAuth } from "../../../store/Auth";
 import { useTrades } from "../../../store/TradeContext";
 import { toastHelper } from "../../../utils/toastHelper";
 import { AccountContext } from "../../../context/AccountContext";
+import { calculateBalanceAfterTrade } from "../../../utils/tradeBalance";
+import { findInstrumentBySymbol } from "../../../utils/instrumentSymbols";
 
 const createInitialTrade = () => ({
   id: "",
   tradeMode: "live",
   marketType: "",
   symbol: "",
+  canonicalSymbol: "",
+  providerSymbol: "",
+  dataProvider: "",
+  exchange: "",
+  instrumentName: "",
   tradedirection: "",
   entryPrice: "",
   stoplossPrice: "",
@@ -54,9 +61,46 @@ export const AddTrade = () => {
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
+    setTrade((prev) => {
+      const next = {
+        ...prev,
+        [name]: type === "checkbox" ? checked : value,
+      };
+      if (name === "symbol" || name === "marketType") {
+        next.canonicalSymbol = "";
+        next.providerSymbol = "";
+        next.dataProvider = "";
+        next.exchange = "";
+        next.instrumentName = "";
+      }
+      if (name === "marketType") next.symbol = "";
+      if (name === "symbol") {
+        const matchedInstrument = findInstrumentBySymbol(
+          prev.marketType,
+          value,
+        );
+        if (matchedInstrument) {
+          next.canonicalSymbol = matchedInstrument.canonicalSymbol;
+          next.providerSymbol = matchedInstrument.providerSymbol;
+          next.dataProvider = matchedInstrument.dataProvider;
+          next.exchange = matchedInstrument.exchange || "";
+          next.instrumentName = matchedInstrument.name;
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleInstrumentSelect = (instrument) => {
     setTrade((prev) => ({
       ...prev,
-      [name]: type === "checkbox" ? checked : value,
+      marketType: instrument.marketType,
+      symbol: instrument.displaySymbol,
+      canonicalSymbol: instrument.canonicalSymbol,
+      providerSymbol: instrument.providerSymbol,
+      dataProvider: instrument.dataProvider,
+      exchange: instrument.exchange || "",
+      instrumentName: instrument.name,
     }));
   };
 
@@ -149,11 +193,19 @@ export const AddTrade = () => {
       .toLowerCase();
     const isCapitalTrade = !isMissedTrade && normalizedTradeMode !== "backtest";
 
-    const effectivePnl = Number(netPnl || 0);
+    const effectivePnl = isMissedTrade ? 0 : Number(netPnl || 0);
+    const effectiveHypotheticalPnl = isMissedTrade
+      ? Array.isArray(trade.exitedPrice) && trade.exitedPrice.length > 0
+        ? Number(netPnl || 0)
+        : null
+      : null;
     const effectiveTradeResult = isMissedTrade ? "missed" : tradeResult;
-    const effectiveBalanceAfterTrade = isCapitalTrade
-      ? Number(Math.round((prevBalance + effectivePnl) * 100) / 100)
-      : prevBalance;
+    const effectiveBalanceAfterTrade = calculateBalanceAfterTrade({
+      trade: { tradeStatus: normalizedStatus, exitedPrice: normalizedExits },
+      currentBalance: prevBalance,
+      realizedPnl: effectivePnl,
+      isCapitalTrade,
+    });
 
     const confidenceStateValue = trade.tradeConfidence;
     const isConfidenceSet =
@@ -167,6 +219,11 @@ export const AddTrade = () => {
     const normalizedTrade = {
       marketType: (trade.marketType || "").toString(),
       symbol: (trade.symbol || "").toString(),
+      canonicalSymbol: trade.canonicalSymbol || undefined,
+      providerSymbol: trade.providerSymbol || undefined,
+      dataProvider: trade.dataProvider || undefined,
+      exchange: trade.exchange || undefined,
+      instrumentName: trade.instrumentName || undefined,
       tradeDirection: normalizedDirection,
       entryPrice: Number(trade.entryPrice || 0),
       stoplossPrice: Number(trade.stoplossPrice || 0),
@@ -174,18 +231,39 @@ export const AddTrade = () => {
         trade.takeProfitPrice === "" || trade.takeProfitPrice == null
           ? undefined
           : Number(trade.takeProfitPrice),
-      slippage: trade.showCosts ? Number(trade.slippage || 0) : 0,
-      commission: trade.showCosts ? Number(trade.commission || 0) : 0,
+      slippage: isMissedTrade
+        ? 0
+        : trade.showCosts
+          ? Number(trade.slippage || 0)
+          : 0,
+      commission: isMissedTrade
+        ? 0
+        : trade.showCosts
+          ? Number(trade.commission || 0)
+          : 0,
       riskType: (trade.riskType || "").toString(),
       exitedPrice: normalizedExits,
       rr: Number(rr || 0),
       pnl: Number(effectivePnl || 0),
+      hypotheticalPnl: effectiveHypotheticalPnl,
+      hypotheticalResult:
+        effectiveHypotheticalPnl == null
+          ? "pending"
+          : effectiveHypotheticalPnl > 0
+            ? "win"
+            : effectiveHypotheticalPnl < 0
+              ? "loss"
+              : "breakeven",
       tradeResult: effectiveTradeResult,
       tradeMode: normalizedTradeMode,
-      riskAmount: Number(
-        riskamount ?? trade.riskamount ?? trade.riskAmount ?? 0,
-      ),
-      riskPercent: Number(riskPercent || 0),
+      riskAmount: isMissedTrade
+        ? 0
+        : Number(riskamount ?? trade.riskamount ?? trade.riskAmount ?? 0),
+      riskPercent: isMissedTrade ? 0 : Number(riskPercent || 0),
+      positionSize:
+        trade.positionSize == null || trade.positionSize === ""
+          ? undefined
+          : Number(trade.positionSize),
       balanceAfterTrade: Number(effectiveBalanceAfterTrade),
       tradeNumber: Number(prevTotalTrades + 1),
       dateTime: entryIso,
@@ -262,7 +340,11 @@ export const AddTrade = () => {
 
         <div className={styles.addtradeGrid}>
           <div className={styles.leftColumn}>
-            <TradeSetup trade={trade} handleChange={handleChange} />
+            <TradeSetup
+              trade={trade}
+              handleChange={handleChange}
+              onInstrumentSelect={handleInstrumentSelect}
+            />
             <AddPrice trade={trade} handleChange={handleChange} />
             <TradeStatus
               trade={trade}

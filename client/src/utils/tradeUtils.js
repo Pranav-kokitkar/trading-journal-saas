@@ -354,7 +354,8 @@ export const calculateTradeValues = ({ trade, accountBalance }) => {
         }
       }
 
-      netPnl = grossPnl - executionCost;
+      netPnl =
+        tradeStatus === "missed" ? grossPnl : grossPnl - executionCost;
     }
   } else {
     profitError = "Exit price required to calculate potential profit.";
@@ -373,10 +374,14 @@ export const calculateTradeValues = ({ trade, accountBalance }) => {
     netPnl = -accountBalance;
   }
 
+  if (tradeStatus === "missed") {
+    executionCost = 0;
+  }
+
   return {
     rr: parseFloat(rr) || 0,
     rrError,
-    riskamount: parseFloat(riskamount) || 0,
+    riskamount: tradeStatus === "missed" ? 0 : parseFloat(riskamount) || 0,
     lossError,
     lossWarning: slTpWarning || lossWarning, // ✅ Show SL/TP validation warning
     grossPnl: roundCurrency(grossPnl),

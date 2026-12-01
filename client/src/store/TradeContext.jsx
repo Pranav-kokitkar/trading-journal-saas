@@ -328,7 +328,8 @@ export const TradeProvider = ({ children }) => {
     pnl,
     rr,
     tradeResult,
-    balanceAfterTrade
+    balanceAfterTrade,
+    tradeStatus
   ) => {
     try {
       const response = await fetch(

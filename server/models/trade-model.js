@@ -11,6 +11,27 @@ const exitTimestampSchema = new mongoose.Schema({
   timestamp: { type: Date, required: true },
 });
 
+const tradeExcursionSchema = new mongoose.Schema(
+  {
+    maxFavorablePrice: { type: Number, default: null },
+    maxAdversePrice: { type: Number, default: null },
+    mfePoints: { type: Number, default: null },
+    maePoints: { type: Number, default: null },
+    mfePips: { type: Number, default: null },
+    maePips: { type: Number, default: null },
+    mfeR: { type: Number, default: null },
+    maeR: { type: Number, default: null },
+    mfePnl: { type: Number, default: null },
+    maePnl: { type: Number, default: null },
+    unit: { type: String, enum: ["points", "pips"], default: null },
+    currency: { type: String, default: null },
+    asOf: { type: Date, default: null },
+    candleAsOf: { type: Date, default: null },
+    candleIntervalSeconds: { type: Number, default: null },
+  },
+  { _id: false },
+);
+
 const tradeSchema = new mongoose.Schema({
   userId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -24,6 +45,11 @@ const tradeSchema = new mongoose.Schema({
   },
   marketType: { type: String, required: true },
   symbol: { type: String, required: true },
+  canonicalSymbol: { type: String, default: null },
+  providerSymbol: { type: String, default: null },
+  dataProvider: { type: String, enum: ["binance", "yahoo", null], default: null },
+  exchange: { type: String, default: null },
+  instrumentName: { type: String, default: null },
   tradeDirection: { type: String, required: true },
   entryPrice: { type: Number, required: true },
   stoplossPrice: { type: Number, required: true },
@@ -37,10 +63,18 @@ const tradeSchema = new mongoose.Schema({
 
   rr: { type: Number, default: 0 },
   pnl: { type: Number, default: 0 },
+  hypotheticalPnl: { type: Number, default: null },
+  hypotheticalResult: { type: String, enum: ["win", "loss", "breakeven", "pending"], default: "pending" },
+  pnlReviewRequired: { type: Boolean, default: false },
+  positionSize: { type: Number, default: null },
+  realizedPnlBeforeMissed: { type: Number, default: null },
   slippage: { type: Number, default: 0, min: 0 },
   commission: { type: Number, default: 0, min: 0 },
   tradeResult: { type: String, default: "" },
   riskAmount: { type: Number, default: 0 },
+  initialRiskAmount: { type: Number, default: null },
+  initialStoplossPrice: { type: Number, default: null },
+  excursions: { type: tradeExcursionSchema, default: null },
   riskPercent: { type: Number, default: 0 },
   tradeMode: {
     type: String,

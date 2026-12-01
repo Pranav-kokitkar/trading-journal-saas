@@ -1,8 +1,7 @@
 // src/components/Pages/Dashboard/WinLossChart.jsx
-import React, { useContext } from "react";
+import React from "react";
 import styles from "./dashboard.module.css";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
-import { PerformanceContext } from "../../../context/PerformanceContext";
 
 const chartVar = (name, fallback) => {
   if (typeof window === "undefined") return fallback;
@@ -12,8 +11,7 @@ const chartVar = (name, fallback) => {
   return value || fallback;
 };
 
-const WinLossChart = ({ trades }) => {
-  const { performance } = useContext(PerformanceContext);
+const WinLossChart = ({ trades, performance }) => {
   const colors = [
     chartVar("--color-profit", "var(--color-profit)"),
     chartVar("--color-loss", "var(--color-loss)"),
@@ -25,20 +23,26 @@ const WinLossChart = ({ trades }) => {
   }
 
   // Aggregate data
-  const wins = trades.filter((t) => t.tradeResult === "win").length;
-  const losses = trades.filter((t) => t.tradeResult === "loss").length;
-  const breakeven = trades.filter((t) => t.tradeResult === "breakeven").length;
+  const wins = trades.filter(
+    (trade) => String(trade.tradeResult || "").toLowerCase() === "win",
+  ).length;
+  const losses = trades.filter(
+    (trade) => String(trade.tradeResult || "").toLowerCase() === "loss",
+  ).length;
+  const breakeven = trades.filter(
+    (trade) => String(trade.tradeResult || "").toLowerCase() === "breakeven",
+  ).length;
 
   const data = [
     { name: "Wins", value: wins },
     { name: "Losses", value: losses },
-    { name: "Breakeven", value: breakeven },
+    { name: "Breakevens", value: breakeven },
   ];
   const total = Math.max(1, wins + losses + breakeven);
 
   return (
     <div className={styles.chartcontainer}>
-      <div className={styles.chart} style={{ width: "100%", height: 320 }}>
+      <div className={styles.donutChart} style={{ width: "100%", height: 320 }}>
         <ResponsiveContainer width="100%" height={320}>
           <PieChart>
             <Pie
@@ -68,6 +72,10 @@ const WinLossChart = ({ trades }) => {
             />
           </PieChart>
         </ResponsiveContainer>
+        <div className={styles.donutCenter} aria-label={`Win rate ${Number(performance?.winRate || 0).toFixed(2)} percent`}>
+          <strong>{Number(performance?.winRate || 0).toFixed(2)}%</strong>
+          <span>Win Rate</span>
+        </div>
       </div>
       <div className={styles.quickdata}>
         {data.map((item, index) => (
@@ -76,9 +84,6 @@ const WinLossChart = ({ trades }) => {
             {`: ${item.value} (${((item.value / total) * 100).toFixed(1)}%)`}
           </p>
         ))}
-      </div>
-      <div className={styles.quickdata}>
-        <p>Win Rate: {performance.winRate}%</p>
       </div>
     </div>
   );

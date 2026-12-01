@@ -1,5 +1,5 @@
 // src/components/Pages/Dashboard/PnLChart.jsx
-import React, { useContext } from "react";
+import React from "react";
 import styles from "./dashboard.module.css";
 import {
   BarChart,
@@ -11,7 +11,22 @@ import {
   ResponsiveContainer,
   Cell,
 } from "recharts";
-import { PerformanceContext } from "../../../context/PerformanceContext";
+import {
+  getPnlChartData,
+  getPnlDomain,
+  getPnlExtremes,
+} from "../../../utils/chartData";
+
+const formatPnl = (value) =>
+  `${value < 0 ? "-" : "+"}$${Math.abs(value).toFixed(2)}`;
+
+const formatCurrency = (value) =>
+  `${value < 0 ? "-$" : "$"}${Math.abs(value).toFixed(2)}`;
+
+const formatAxisCurrency = (value) => {
+  const amount = Math.round(Number(value) || 0);
+  return `${amount < 0 ? "-$" : "$"}${Math.abs(amount).toLocaleString("en-US")}`;
+};
 
 const chartVar = (name, fallback) => {
   if (typeof window === "undefined") return fallback;
@@ -22,17 +37,14 @@ const chartVar = (name, fallback) => {
 };
 
 const PnLChart = ({ trades }) => {
-  const { performance } = useContext(PerformanceContext);
   const profitColor = chartVar("--color-profit", "var(--color-profit)");
   const lossColor = chartVar("--color-loss", "var(--color-loss)");
-
-  const data = trades.map((trade, index) => ({
-    tradeNumber: index + 1,
-    pnl: parseFloat(trade.pnl) || 0,
-  }));
+  const data = getPnlChartData(trades);
+  const pnlDomain = getPnlDomain(data);
+  const { bestTrade, worstTrade } = getPnlExtremes(data);
 
   if (data.length === 0) {
-    return <p>No trades available for PnL chart.</p>;
+    return <p>No closed-trade P&amp;L data available.</p>;
   }
 
   return (
@@ -63,6 +75,8 @@ const PnLChart = ({ trades }) => {
               tickMargin={8}
               axisLine={false}
               tickLine={false}
+              domain={pnlDomain}
+              tickFormatter={formatAxisCurrency}
             />
             <Tooltip
               contentStyle={{
@@ -70,10 +84,7 @@ const PnLChart = ({ trades }) => {
                 border: `1px solid ${chartVar("--chart-tooltip-border", "var(--chart-tooltip-border)")}`,
                 borderRadius: "12px",
               }}
-              formatter={(value) => [
-                `${Number(value || 0) >= 0 ? "+" : ""}$${Number(value || 0).toFixed(2)}`,
-                "PnL",
-              ]}
+              formatter={(value) => [formatPnl(Number(value)), "PnL"]}
               labelFormatter={(label) => `Trade #${label}`}
             />
             <Bar dataKey="pnl">
@@ -91,11 +102,15 @@ const PnLChart = ({ trades }) => {
       <div className={styles.statsGrid}>
         <div className={styles.statCard}>
           <p className={styles.statLabel}>Best Trade</p>
-          <p className={styles.statValue}>${Number(performance.highestWin || 0).toFixed(2)}</p>
+          <p className={styles.statValue}>
+            {bestTrade === null ? "Unavailable" : formatCurrency(bestTrade)}
+          </p>
         </div>
         <div className={styles.statCard}>
           <p className={styles.statLabel}>Worst Trade</p>
-          <p className={styles.statValue}>${Number(performance.lowestLoss || 0).toFixed(2)}</p>
+          <p className={styles.statValue}>
+            {worstTrade === null ? "Unavailable" : formatCurrency(worstTrade)}
+          </p>
         </div>
       </div>
     </div>

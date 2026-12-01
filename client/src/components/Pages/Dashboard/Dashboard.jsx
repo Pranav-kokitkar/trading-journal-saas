@@ -21,16 +21,29 @@ import { UserContext } from "../../../context/UserContext";
 import { AccountContext } from "../../../context/AccountContext";
 import { calculatePerformance } from "../../../utils/Performance";
 import { SkeletonCard, SkeletonChart, SkeletonText } from "../../ui/skeleton/Skeleton";
+import { useUnrealizedMetrics } from "../../../hooks/useUnrealizedMetrics";
+import { useHistoricalTradeExcursions } from "../../../hooks/useHistoricalCandles";
+import {
+  buildKeyInsights,
+  calculateTradeExcursionAnalytics,
+  getDashboardTradeId,
+  getNextOpenPositionCount,
+  resolveLivePriceDisplay,
+  summarizeLiveTrades,
+} from "../../../utils/dashboardMetrics.js";
+import InfoTooltip from "./InfoTooltip";
 
 const formatLabel = (value, fallback) => {
   const text = String(value || "").trim();
   if (!text) return fallback;
-  return text
+  const formatted = text
     .split(" ")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
     .join(" ");
+  if (formatted.toLowerCase() === "newyork") return "New York";
+  if (formatted.toLowerCase() === "unknown session") return "Off-Session";
+  return formatted;
 };
-
 const normalizeDirection = (trade) => {
   const raw = String(trade?.tradeDirection || trade?.tradedirection || "").toLowerCase();
   if (raw === "buy" || raw === "long") return "Long";
@@ -104,57 +117,6 @@ const isWithinDateFilter = (trade, filter) => {
   return tradeDate >= start && tradeDate <= now;
 };
 
-const buildKeyInsights = (trades) => {
-  const groups = new Map();
-
-  trades.forEach((trade) => {
-    const pair = String(trade?.symbol || "").trim() || "Unknown Pair";
-    const session = formatLabel(trade?.session, "Unknown Session");
-    const direction = normalizeDirection(trade);
-    const key = `${pair}__${session}__${direction}`;
-
-    if (!groups.has(key)) {
-      groups.set(key, {
-        pair,
-        session,
-        direction,
-        total: 0,
-        wins: 0,
-        totalPnL: 0,
-      });
-    }
-
-    const group = groups.get(key);
-    const pnl = Number(trade?.pnl || 0);
-    const outcome = getTradeOutcome(trade);
-
-    group.total += 1;
-    if (outcome === "win") group.wins += 1;
-    group.totalPnL += Number.isFinite(pnl) ? pnl : 0;
-  });
-
-  const ranked = Array.from(groups.values())
-    .map((group) => ({
-      ...group,
-      winRate: group.total > 0 ? (group.wins / group.total) * 100 : 0,
-    }))
-    .filter((group) => group.total > 0);
-
-  if (!ranked.length) {
-    return { weakest: null, strongest: null };
-  }
-
-  const weakest = [...ranked].sort(
-    (a, b) => a.winRate - b.winRate || a.totalPnL - b.totalPnL,
-  )[0];
-
-  const strongest = [...ranked].sort(
-    (a, b) => b.winRate - a.winRate || b.totalPnL - a.totalPnL,
-  )[0];
-
-  return { weakest, strongest };
-};
-
 const formatPnl = (value) => {
   const amount = Number(value || 0);
   const sign = amount >= 0 ? "+" : "-";
@@ -167,17 +129,73 @@ const formatCurrency = (value) => {
   return `$${amount.toFixed(2)}`;
 };
 
+const formatAxisCurrency = (value) => {
+  const amount = Math.round(Number(value) || 0);
+  return `${amount < 0 ? "-$" : "$"}${Math.abs(amount).toLocaleString("en-US")}`;
+};
+
 const formatPercent = (value) => {
   const amount = Number(value);
   if (!Number.isFinite(amount)) return "0.00%";
   return `${amount.toFixed(2)}%`;
 };
 
+const isFiniteValue = (value) =>
+  value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
+
+const formatPrice = (value) =>
+  isFiniteValue(value)
+    ? Number(value).toLocaleString("en-US", { maximumFractionDigits: 8 })
+    : "Unavailable";
+
+const formatQuoteTimestamp = (value) => {
+  if (!isFiniteValue(value)) return "";
+  const date = new Date(Number(value));
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+};
+
+const getQuoteStatusLabel = (display) => {
+  const updatedAt = formatQuoteTimestamp(display.asOf);
+  if (display.status === "fresh") {
+    return updatedAt ? `Fresh price · updated ${updatedAt}` : "Fresh price";
+  }
+  if (display.status === "market-closed") {
+    return updatedAt
+      ? `Market closed · last available price · ${updatedAt}`
+      : "Market closed · last available price";
+  }
+  return "Price temporarily unavailable";
+};
+
+const formatR = (value) =>
+  isFiniteValue(value)
+    ? `${Number(value) > 0 ? "+" : ""}${Number(value).toFixed(2)}R`
+    : "Unavailable";
+
+const formatAvailablePercent = (value) =>
+  isFiniteValue(value) ? `${Number(value).toFixed(2)}%` : "Unavailable";
+
+const formatExcursionDistance = (excursion, metric) => {
+  if (!excursion) return "Unavailable";
+  const pipValue = excursion[`${metric}Pips`];
+  const pointValue = excursion[`${metric}Points`];
+  const value = isFiniteValue(pipValue) ? pipValue : pointValue;
+  if (!isFiniteValue(value)) return "Unavailable";
+  const unit = isFiniteValue(pipValue) ? "pips" : "points";
+  return `${Number(value).toFixed(unit === "pips" ? 1 : 2)} ${unit}`;
+};
+
 const buildSessionEdgeData = (trades) => {
   const grouped = new Map();
 
   trades.forEach((trade) => {
-    const key = formatLabel(trade?.session, "Unknown Session");
+    const key = formatLabel(trade?.session, "Off-Session");
     if (!grouped.has(key)) {
       grouped.set(key, {
         session: key,
@@ -259,6 +277,22 @@ export const Dashboard = () => {
   const [dateFilter, setDateFilter] = useState("30D");
   const [strategyFilter, setStrategyFilter] = useState("");
 
+  const openTrades = useMemo(
+    () =>
+      (Array.isArray(accountTrades) ? accountTrades : []).filter(
+        (trade) =>
+          String(trade?.tradeStatus || "").trim().toLowerCase() === "live" &&
+          isCapitalTrade(trade) &&
+          (!strategyFilter || getStrategyName(trade) === strategyFilter),
+      ),
+    [accountTrades, strategyFilter],
+  );
+  const unrealizedMetrics = useUnrealizedMetrics(accountTrades);
+  const liveSummary = useMemo(
+    () => summarizeLiveTrades(openTrades, unrealizedMetrics),
+    [openTrades, unrealizedMetrics],
+  );
+
   // Filter only capital trades for charts and performance-sensitive visuals
   const closedTrades = useMemo(
     () =>
@@ -272,6 +306,21 @@ export const Dashboard = () => {
         : [],
     [accountTrades, dateFilter, strategyFilter],
   );
+  const historicalExcursions = useHistoricalTradeExcursions(closedTrades);
+  const outcomeCounts = useMemo(
+    () =>
+      closedTrades.reduce(
+        (counts, trade) => {
+          const outcome = String(trade?.tradeResult || "").toLowerCase().trim();
+          if (outcome === "win") counts.wins += 1;
+          else if (outcome === "loss") counts.losses += 1;
+          else if (outcome === "breakeven") counts.breakevens += 1;
+          return counts;
+        },
+        { wins: 0, losses: 0, breakevens: 0 },
+      ),
+    [closedTrades],
+  );
 
   const strategyOptions = useMemo(() => {
     const names = new Set();
@@ -283,9 +332,12 @@ export const Dashboard = () => {
   }, [accountTrades]);
 
   const performance = useMemo(() => calculatePerformance(closedTrades), [closedTrades]);
-
-  const hasEnoughInsightData = closedTrades.length >= 10;
+  const excursionAnalytics = useMemo(
+    () => calculateTradeExcursionAnalytics(closedTrades, historicalExcursions),
+    [closedTrades, historicalExcursions],
+  );
   const { weakest, strongest } = buildKeyInsights(closedTrades);
+  const hasEnoughInsightData = Boolean(weakest && strongest);
   const sessionEdgeData = buildSessionEdgeData(closedTrades);
   const efficiencyStats = buildEfficiencyStats(closedTrades);
 
@@ -299,18 +351,49 @@ export const Dashboard = () => {
       <TradingDashboard
         accountDetails={accountDetails}
         performance={performance}
+        outcomeCounts={outcomeCounts}
         dateFilter={dateFilter}
         setDateFilter={setDateFilter}
         strategyFilter={strategyFilter}
         setStrategyFilter={setStrategyFilter}
         strategyOptions={strategyOptions}
       />
+      {liveSummary.openPositions > 0 ? (
+        <LiveTradingSection
+          trades={openTrades}
+          metrics={unrealizedMetrics}
+          summary={liveSummary}
+        />
+      ) : null}
+
+      <section className={styles.chartSection}>
+        <div className={styles.sectionHeader}>
+          <h2>Equity &amp; Trade Distribution</h2>
+        </div>
+        <div className={styles.tradingperformance}>
+          <div className={styles.chartCard}>
+            <h3>Equity Curve</h3>
+            {chartsLoading ? (
+              <SkeletonChart height={280} showLegend={false} />
+            ) : (
+              <EquityCurveChart trades={closedTrades} />
+            )}
+          </div>
+          <div className={styles.chartCard}>
+            <h3>Trade Outcomes</h3>
+            {chartsLoading ? (
+              <SkeletonChart height={280} showLegend={false} />
+            ) : (
+              <WinLossChart trades={closedTrades} performance={performance} />
+            )}
+          </div>
+        </div>
+      </section>
 
       <section className={styles.insightsSection}>
         <h2>
           Key <span className={styles.span}>Insights</span>
         </h2>
-
         {!hasEnoughInsightData ? (
           <div className={styles.insightFallback}>
             Not enough data to generate insights yet
@@ -318,97 +401,91 @@ export const Dashboard = () => {
         ) : (
           <div className={styles.insightsGrid}>
             <article className={styles.insightCard}>
-              <h3>Weakest Pattern</h3>
+              <h3>Top Performing Edge</h3>
               <p className={styles.insightMeta}>
-                {weakest?.pair || "Unknown Pair"} — {weakest?.session || "Unknown Session"} — {weakest?.direction || "Unknown"}
+                {strongest.pair} — {strongest.session} — {strongest.direction} — {strongest.total} trades
               </p>
               <p className={styles.insightValue}>
-                Win Rate: <span>{(weakest?.winRate || 0).toFixed(0)}%</span>
+                Win Rate: <span>{(strongest.winRate || 0).toFixed(0)}%</span>
               </p>
               <p className={styles.insightValue}>
-                Total PnL: <span className={(weakest?.totalPnL || 0) < 0 ? styles.loss : styles.profit}>{formatPnl(weakest?.totalPnL)}</span>
+                Total P&amp;L: <span className={strongest.totalPnL < 0 ? styles.loss : styles.profit}>{formatPnl(strongest.totalPnL)}</span>
               </p>
               <p className={styles.insightNote}>
-                → Avoid this setup — it is reducing your performance
+                {strongest.totalPnL > 0
+                  ? "This setup is contributing positive realized P&L."
+                  : strongest.totalPnL < 0
+                    ? "This is the strongest relative edge, though realized P&L remains negative."
+                    : "This setup is currently at realized breakeven."}
               </p>
             </article>
-
             <article className={styles.insightCard}>
-              <h3>Strongest Edge</h3>
+              <h3>Leak Alert</h3>
               <p className={styles.insightMeta}>
-                {strongest?.pair || "Unknown Pair"} — {strongest?.session || "Unknown Session"} — {strongest?.direction || "Unknown"}
+                {weakest.pair} — {weakest.session} — {weakest.direction} — {weakest.total} trades
               </p>
               <p className={styles.insightValue}>
-                Win Rate: <span>{(strongest?.winRate || 0).toFixed(0)}%</span>
+                Win Rate: <span>{(weakest.winRate || 0).toFixed(0)}%</span>
               </p>
               <p className={styles.insightValue}>
-                Total PnL: <span className={(strongest?.totalPnL || 0) < 0 ? styles.loss : styles.profit}>{formatPnl(strongest?.totalPnL)}</span>
+                Total P&amp;L: <span className={weakest.totalPnL < 0 ? styles.loss : styles.profit}>{formatPnl(weakest.totalPnL)}</span>
               </p>
               <p className={styles.insightNote}>
-                → Keep executing this setup — it is strengthening your performance
+                {weakest.totalPnL < 0
+                  ? "Review this pattern; it is currently reducing realized P&L."
+                  : weakest.totalPnL > 0
+                    ? "This pattern has positive realized P&L despite the lower relative win rate."
+                    : "Review this pattern; it has not added realized P&L in the selected period."}
               </p>
             </article>
           </div>
         )}
       </section>
 
-      <div className={styles.sectionHeader}>
-        <h2>
-          Trading <span className={styles.span}>Performance</span>
-        </h2>
-      </div>
-
-      <div className={styles.tradingperformance}>
-        <div className={styles.chartCard}>
-          <h3>Equity Curve</h3>
-          {chartsLoading ? (
-            <SkeletonChart height={280} showLegend={false} />
-          ) : (
-            <EquityCurveChart trades={closedTrades} />
-          )}
+      <section className={styles.chartSection}>
+        <div className={styles.sectionHeader}>
+          <h2>P&amp;L &amp; Excursion</h2>
         </div>
-
-        <div className={styles.chartCard}>
-          <h3>Win / Loss</h3>
-          {chartsLoading ? (
-            <SkeletonChart height={280} showLegend={false} />
-          ) : (
-            <WinLossChart trades={closedTrades} />
-          )}
+        <div className={styles.tradingperformance}>
+          <div className={styles.chartCard}>
+            <h3>P&amp;L Per Trade</h3>
+            {chartsLoading ? (
+              <SkeletonChart height={280} showLegend={false} />
+            ) : (
+              <PnLChart trades={closedTrades} />
+            )}
+          </div>
+          <section className={`${styles.overviewCard} ${styles.excursionSection}`}>
+            <h2>Trade Excursion Analytics</h2>
+            <div className={styles.excursionMetricsGrid}>
+              <DashboardMetric
+                label="Average MFE (R)"
+                value={formatR(excursionAnalytics.averageMfeR)}
+                infoText="Maximum Favorable Excursion. The greatest unrealized profit a trade reached while it was open, measured from entry."
+                detail={`${excursionAnalytics.mfeSamples} valid closed-trade samples`}
+              />
+              <DashboardMetric
+                label="Average MAE (R)"
+                value={formatR(excursionAnalytics.averageMaeR)}
+                infoText="Maximum Adverse Excursion. The greatest unrealized loss a trade experienced while it was open, measured from entry."
+                detail={`${excursionAnalytics.maeSamples} valid closed-trade samples`}
+              />
+              <DashboardMetric
+                label="Average MFE Captured (%)"
+                value={formatAvailablePercent(
+                  excursionAnalytics.averageMfeCapturedPercent,
+                )}
+                detail={`${excursionAnalytics.capturedSamples} valid closed-trade samples`}
+              />
+            </div>
+          </section>
         </div>
-
-        <div className={styles.chartCard}>
-          <h3>PnL Per Trade</h3>
-          {chartsLoading ? (
-            <SkeletonChart height={280} showLegend={false} />
-          ) : (
-            <PnLChart trades={closedTrades} />
-          )}
-        </div>
-
-        <div className={styles.chartCard}>
-          <h3>Risk Overview</h3>
-          {chartsLoading ? (
-            <SkeletonChart height={280} showLegend={false} />
-          ) : (
-            <RiskChart trades={closedTrades} />
-          )}
-        </div>
-
-        <div className={styles.chartCard}>
-          <h3>Direction Success</h3>
-          {chartsLoading ? (
-            <SkeletonChart height={280} showLegend={false} />
-          ) : (
-            <DirectionChart trades={closedTrades} />
-          )}
-        </div>
-      </div>
+      </section>
 
       <section className={styles.advancedSection}>
         <div className={styles.sectionHeader}>
           <h2>
-            Advanced <span className={styles.span}>Performance Signals</span>
+            Edge &amp; Execution Diagnostics
           </h2>
         </div>
 
@@ -436,7 +513,7 @@ export const Dashboard = () => {
                       axisLine={false}
                       tickLine={false}
                       tickMargin={8}
-                      tickFormatter={(value) => `$${value}`}
+                      tickFormatter={formatAxisCurrency}
                     />
                     <YAxis
                       yAxisId="win"
@@ -468,7 +545,16 @@ export const Dashboard = () => {
           </article>
 
           <article className={styles.chartCard}>
-            <h3>Trade Efficiency Tracker</h3>
+            <h3>Long vs. Short Win Rate</h3>
+            {chartsLoading ? (
+              <SkeletonChart height={280} showLegend={false} />
+            ) : (
+              <DirectionChart trades={closedTrades} />
+            )}
+          </article>
+
+          <article className={styles.chartCard}>
+            <h3>Execution &amp; Duration</h3>
             <div className={styles.efficiencyGrid}>
               <div className={styles.efficiencyItem}>
                 <span>Average Trade Duration</span>
@@ -482,11 +568,16 @@ export const Dashboard = () => {
                 <span>Duration Samples</span>
                 <strong>{efficiencyStats.sampledTrades}</strong>
               </div>
-              <div className={styles.efficiencyItem}>
-                <span>Expectancy / Trade</span>
-                <strong>{formatCurrency(performance.expectancyPnL)}</strong>
-              </div>
             </div>
+          </article>
+
+          <article className={styles.chartCard}>
+            <h3>Risk Overview</h3>
+            {chartsLoading ? (
+              <SkeletonChart height={280} showLegend={false} />
+            ) : (
+              <RiskChart trades={closedTrades} performance={performance} />
+            )}
           </article>
         </div>
       </section>
@@ -521,7 +612,7 @@ const DashboardLoadingState = () => {
       </div>
 
       <div className={styles.tradingperformance}>
-        {Array.from({ length: 5 }).map((_, index) => (
+        {Array.from({ length: 2 }).map((_, index) => (
           <div key={`dashboard-skeleton-chart-${index}`} className={styles.chartCard}>
             <SkeletonText lines={1} width="50%" height={18} />
             <SkeletonChart height={280} showLegend={false} />
@@ -535,6 +626,7 @@ const DashboardLoadingState = () => {
 const TradingDashboard = ({
   accountDetails,
   performance,
+  outcomeCounts,
   dateFilter,
   setDateFilter,
   strategyFilter,
@@ -544,35 +636,38 @@ const TradingDashboard = ({
   const initialCapital = Number(accountDetails?.initialCapital || 0);
   const totalPnl = Number(performance.totalPnL || 0);
   const growthPercent = initialCapital > 0 ? (totalPnl / initialCapital) * 100 : 0;
+  const balanceDetail =
+    initialCapital > 0
+      ? `Initial ${formatCurrency(initialCapital)} · Balance ${formatCurrency(accountDetails?.currentBalance || 0)} · Selected P&L growth ${growthPercent >= 0 ? "+" : ""}${formatPercent(growthPercent)}`
+      : `Balance ${formatCurrency(accountDetails?.currentBalance || 0)} · Initial capital unavailable`;
 
   const kpiCards = [
     {
-      label: "Total Trades",
-      value: performance.totalTrades,
-      toneClass: styles.kpiBlue,
+      label: "Net Realized P&L",
+      value: formatCurrency(performance.totalPnL),
+      toneClass:
+        Number(performance.totalPnL || 0) >= 0 ? styles.kpiGreen : styles.kpiRed,
+      detail: balanceDetail,
+    },
+    {
+      label: "Expectancy",
+      value: formatR(performance.expectancyRR),
+      detail: `${formatCurrency(performance.expectancyPnL)} / trade`,
+      toneClass: styles.kpiAmber,
+      infoText: "Average expected profit or loss per trade, expressed in R and currency.",
     },
     {
       label: "Win Rate",
       value: `${Number(performance.winRate || 0).toFixed(2)}%`,
+      detail: `${outcomeCounts.wins} W · ${outcomeCounts.losses} L · ${outcomeCounts.breakevens} BE`,
       toneClass: styles.kpiGreen,
     },
     {
-      label: "Total PnL",
-      value: formatCurrency(performance.totalPnL),
-      toneClass:
-        Number(performance.totalPnL || 0) >= 0 ? styles.kpiGreen : styles.kpiRed,
-      growthBadge:
-        initialCapital > 0
-          ? {
-              label: `${growthPercent >= 0 ? "+" : ""}${formatPercent(growthPercent)}`,
-              positive: growthPercent >= 0,
-            }
-          : null,
-    },
-    {
-      label: "Average RR",
+      label: "Avg Realized R:R",
       value: `1:${Number(performance.averageRR || 0).toFixed(2)}R`,
-      toneClass: styles.kpiAmber,
+      toneClass: styles.kpiBlue,
+      infoText:
+        "Average realized risk-to-reward ratio across the selected closed trades.",
     },
   ];
 
@@ -609,50 +704,170 @@ const TradingDashboard = ({
       <div className={styles.kpiGrid}>
         {kpiCards.map((item) => (
           <article key={item.label} className={`${styles.kpiCard} ${item.toneClass}`}>
-            <p>{item.label}</p>
+            <p className={styles.metricLabel}>
+              {item.label}
+              {item.infoText ? (
+                <InfoTooltip label={item.label} text={item.infoText} />
+              ) : null}
+            </p>
             <strong>{item.value}</strong>
-            {item.growthBadge ? (
-              <span
-                className={`${styles.growthBadge} ${item.growthBadge.positive ? styles.growthBadgePositive : styles.growthBadgeNegative}`}
-              >
-                Growth {item.growthBadge.label}
-              </span>
+            {item.detail ? (
+              <small className={styles.liveTableNote}>{item.detail}</small>
             ) : null}
           </article>
         ))}
       </div>
+    </header>
+  );
+};
 
-      <div className={styles.overviewCard}>
-        <h2>Account &amp; Portfolio Overview</h2>
-        <div className={styles.overviewGrid}>
-          <div className={styles.overviewItem}>
-            <span>Initial Capital</span>
-            <strong>{formatCurrency(accountDetails?.initialCapital || 0)}</strong>
-          </div>
-          <div className={styles.overviewItem}>
-            <span>Current Balance</span>
-            <strong>{formatCurrency(accountDetails?.currentBalance || 0)}</strong>
-          </div>
-          <div className={styles.overviewItem}>
-            <span>Total Return</span>
-            <strong
-              className={
-                Number(performance.totalPnL || 0) > 0
+const DashboardMetric = ({ label, value, infoText, detail }) => (
+  <div className={styles.overviewItem}>
+    <span className={styles.metricLabel}>
+      {label}
+      {infoText ? <InfoTooltip label={label} text={infoText} /> : null}
+    </span>
+    <strong>{value}</strong>
+    {detail ? <small className={styles.liveTableNote}>{detail}</small> : null}
+  </div>
+);
+
+const LiveTradingSection = ({ trades, metrics, summary }) => {
+  const [listState, setListState] = useState({ trades, loadedCount: 4 });
+  const loadedCount =
+    listState.trades === trades ? listState.loadedCount : 4;
+
+  const loadedTrades = trades.slice(0, loadedCount);
+  const remainingCount = trades.length - loadedTrades.length;
+
+  return (
+    <section className={styles.liveTradingSection} aria-labelledby="live-trading-title">
+      <h2 id="live-trading-title">
+        Live <span className={styles.span}>Trading</span>
+      </h2>
+    <div className={styles.liveMetricsGrid}>
+      <DashboardMetric
+        label="Open Positions"
+        value={summary.openPositions}
+      />
+      <DashboardMetric
+        label="Total Unrealized P&L"
+        value={
+          summary.totalUnrealizedPnl === null
+            ? "Unavailable"
+            : formatCurrency(summary.totalUnrealizedPnl)
+        }
+        infoText="The current floating profit or loss from your open trades. This value changes as market prices move and is not yet realized."
+        detail={summary.pnlCoverage}
+      />
+      <DashboardMetric
+        label="Average Unrealized R"
+        value={formatR(summary.averageUnrealizedR)}
+        detail={
+          summary.rSamples > 0
+            ? `${summary.rSamples} valid position${summary.rSamples === 1 ? "" : "s"}`
+            : null
+        }
+      />
+      <DashboardMetric
+        label="Average MFE (R)"
+        value={formatR(summary.averageMfeR)}
+        infoText="Maximum Favorable Excursion. The greatest unrealized profit a trade reached while it was open, measured from entry."
+      />
+      <DashboardMetric
+        label="Average MAE (R)"
+        value={formatR(summary.averageMaeR)}
+        infoText="Maximum Adverse Excursion. The greatest unrealized loss a trade experienced while it was open, measured from entry."
+      />
+    </div>
+
+    {summary.openPositions > summary.pricedPositions ? (
+      <p className={styles.liveTableNote}>
+        Fresh prices are available for {summary.pricedPositions} of {summary.openPositions} open positions.
+      </p>
+    ) : null}
+
+      {trades.length === 0 ? (
+        <div className={styles.emptyPositions}>No open positions for the selected account and strategy.</div>
+      ) : (
+        <div className={styles.openPositionsTableWrap}>
+          <table className={styles.openPositionsTable}>
+            <thead>
+              <tr>
+                <th>Instrument</th>
+                <th>Direction</th>
+                <th>Entry Price</th>
+                <th>Current Price</th>
+                <th>Unrealized P&amp;L</th>
+                <th>Unrealized R</th>
+                <th>MFE (points/pips)</th>
+                <th>MAE (points/pips)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loadedTrades.map((trade) => {
+              const id = getDashboardTradeId(trade);
+              const metric = id == null ? null : metrics[String(id)];
+              const excursion = metric?.excursion ?? trade.excursions ?? null;
+              const priceDisplay = resolveLivePriceDisplay(
+                metric?.quote,
+                metric?.currentPrice,
+              );
+              const direction = normalizeDirection(trade);
+              const pnlClass = !isFiniteValue(metric?.pnl)
+                ? styles.neutral
+                : Number(metric.pnl) >= 0
                   ? styles.profit
-                  : Number(performance.totalPnL || 0) < 0
-                    ? styles.loss
-                    : styles.neutral
+                  : styles.loss;
+
+              return (
+                <tr key={String(id ?? `${trade.symbol}-${trade.entryTime}`)}>
+                  <td>
+                    <span className={styles.positionInstrument}>
+                      {trade.symbol || trade.canonicalSymbol || "—"}
+                    </span>
+                    <span className={styles.positionMarket}>
+                      {formatLabel(trade.marketType, "Market")}
+                    </span>
+                  </td>
+                  <td>{direction}</td>
+                  <td>{formatPrice(trade.entryPrice)}</td>
+                  <td>
+                    <span>{formatPrice(priceDisplay.price)}</span>
+                    <span className={styles.positionMarket}>
+                      {getQuoteStatusLabel(priceDisplay)}
+                    </span>
+                  </td>
+                  <td className={pnlClass}>
+                    {isFiniteValue(metric?.pnl) ? formatPnl(metric.pnl) : "Unavailable"}
+                  </td>
+                  <td>{formatR(metric?.r)}</td>
+                  <td>{formatExcursionDistance(excursion, "mfe")}</td>
+                  <td>{formatExcursionDistance(excursion, "mae")}</td>
+                </tr>
+              );
+              })}
+            </tbody>
+          </table>
+          {remainingCount > 0 ? (
+            <button
+              type="button"
+              className={styles.loadMorePositions}
+              onClick={() =>
+                setListState((current) => ({
+                  trades,
+                  loadedCount: getNextOpenPositionCount(
+                    current.trades === trades ? current.loadedCount : 4,
+                    trades.length,
+                  ),
+                }))
               }
             >
-              {formatCurrency(performance.totalPnL)}
-            </strong>
-          </div>
-          <div className={styles.overviewItem}>
-            <span>Expectancy</span>
-            <strong>{`${Number(performance.expectancyRR || 0).toFixed(2)}R / ${formatCurrency(performance.expectancyPnL)}`}</strong>
-          </div>
+              Load {Math.min(4, remainingCount)} more positions ({remainingCount} remaining)
+            </button>
+          ) : null}
         </div>
-      </div>
-    </header>
+      )}
+    </section>
   );
 };

@@ -102,15 +102,104 @@ const normalizeTradeConfidence = (value) => {
   return Math.max(0, Math.min(100, parsed));
 };
 
+const roundCurrency = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Number(parsed.toFixed(2)) : 0;
+};
+
+const calculateHypotheticalPnl = (trade) => {
+  const entry = Number(trade.entryPrice);
+  const stoploss = Number(trade.stoplossPrice);
+  const direction = String(trade.tradeDirection || "").trim().toLowerCase();
+  const exits = Array.isArray(trade.exitedPrice) ? trade.exitedPrice : [];
+  if (!Number.isFinite(entry) || !Number.isFinite(stoploss) || exits.length === 0) {
+    return null;
+  }
+
+  const priceDistance = Math.abs(entry - stoploss);
+  if (priceDistance <= 0) return null;
+
+  let positionSize = Number(trade.positionSize);
+  if (!Number.isFinite(positionSize) || positionSize <= 0) {
+    const riskAmount = Number(trade.riskAmount);
+    positionSize =
+      Number.isFinite(riskAmount) && riskAmount > 0
+        ? riskAmount / priceDistance
+        : 0;
+  }
+  if (positionSize <= 0) return null;
+
+  const totalVolume = exits.reduce(
+    (sum, exit) => sum + (Number(exit.volume) || 0),
+    0,
+  );
+  const normalizedVolume = totalVolume > 0 ? totalVolume : 100;
+  let pnl = 0;
+
+  for (const exit of exits) {
+    const exitPrice = Number(exit.price);
+    if (!Number.isFinite(exitPrice)) continue;
+    const volume = normalizedVolume === 100
+      ? (Number(exit.volume) || 0) / 100
+      : (Number(exit.volume) || 0) / normalizedVolume;
+    const reward =
+      direction === "short" || direction === "sell"
+        ? entry - exitPrice
+        : exitPrice - entry;
+    pnl += reward * positionSize * volume;
+  }
+
+  return roundCurrency(pnl);
+};
+
 const normalizeTradeResponse = (trade) => {
   if (!trade) return trade;
 
   const tradeConfidenceValue = normalizeTradeConfidence(
     trade.tradeConfidence ?? trade.confidence,
   );
+  const status = String(trade.tradeStatus || "").trim().toLowerCase();
+  let normalizedTrade = trade;
+
+  if (status === "missed") {
+    const exits = Array.isArray(trade.exitedPrice) ? trade.exitedPrice : [];
+    const existingHypotheticalPnl =
+      trade.hypotheticalPnl == null ? null : Number(trade.hypotheticalPnl);
+    const existingPnl = Number(trade.pnl);
+    const derivedPnl =
+      Number.isFinite(existingHypotheticalPnl)
+        ? existingHypotheticalPnl
+        : exits.length > 0
+          ? calculateHypotheticalPnl(trade)
+          : Number.isFinite(existingPnl) && existingPnl !== 0
+            ? existingPnl
+            : null;
+    normalizedTrade = {
+      ...trade,
+      pnl: 0,
+      slippage: 0,
+      commission: 0,
+      riskAmount: 0,
+      riskPercent: 0,
+      hypotheticalPnl: derivedPnl,
+      hypotheticalResult:
+        derivedPnl == null
+          ? "pending"
+          : derivedPnl > 0
+            ? "win"
+            : derivedPnl < 0
+              ? "loss"
+              : "breakeven",
+      pnlReviewRequired:
+        exits.length === 0 && Number.isFinite(existingPnl) && existingPnl !== 0
+          ? true
+          : Boolean(trade.pnlReviewRequired),
+      tradeResult: "missed",
+    };
+  }
 
   return {
-    ...trade,
+    ...normalizedTrade,
     tradeConfidence: tradeConfidenceValue,
     confidence: tradeConfidenceValue,
     tradeGrade: normalizeTradeGrade(trade.tradeGrade),
@@ -130,9 +219,11 @@ const normalizeAccountingFields = ({
   const safePnl = Number.isFinite(normalizedPnl) ? normalizedPnl : 0;
 
   return {
-    pnl: safePnl,
-    slippage: toNonNegativeNumber(slippage),
-    commission: toNonNegativeNumber(commission),
+    pnl: normalizedStatus === "missed" ? 0 : safePnl,
+    slippage:
+      normalizedStatus === "missed" ? 0 : toNonNegativeNumber(slippage),
+    commission:
+      normalizedStatus === "missed" ? 0 : toNonNegativeNumber(commission),
     tradeResult:
       normalizedStatus === "missed"
         ? "missed"
@@ -152,6 +243,11 @@ const AddTrade = async (req, res) => {
     const {
       marketType,
       symbol,
+      canonicalSymbol,
+      providerSymbol,
+      dataProvider,
+      exchange,
+      instrumentName,
       tradeDirection,
       entryPrice,
       stoplossPrice,
@@ -181,6 +277,7 @@ const AddTrade = async (req, res) => {
       tradeConfidence,
       confidence,
       tradeMode,
+      positionSize,
     } = req.body;
 
     if (
@@ -354,12 +451,57 @@ const AddTrade = async (req, res) => {
       commission,
       tradeResult,
     });
+    const isMissedTrade = normalizedTradeStatus === "missed";
+    let hypotheticalPnl = null;
+    let hypotheticalResult = "pending";
+    let pnlReviewRequired = false;
+    let preservedRealizedPnl = null;
+
+    if (isMissedTrade) {
+      const incomingPnl = Number(pnl);
+      const hasPnl = Number.isFinite(incomingPnl);
+      const hasExit = Array.isArray(parsedExitedPrice) && parsedExitedPrice.length > 0;
+      const candidateTrade = {
+        entryPrice,
+        stoplossPrice,
+        tradeDirection,
+        exitedPrice: parsedExitedPrice,
+        riskAmount,
+        positionSize,
+      };
+      const calculatedPnl = calculateHypotheticalPnl(candidateTrade);
+
+      if (hasExit && hasPnl) {
+        hypotheticalPnl = roundCurrency(incomingPnl);
+        pnlReviewRequired = false;
+      } else if (hasExit) {
+        hypotheticalPnl = calculatedPnl;
+        pnlReviewRequired = calculatedPnl == null;
+      } else if (hasPnl) {
+        hypotheticalPnl = roundCurrency(incomingPnl);
+        pnlReviewRequired = true;
+      }
+
+      if (hypotheticalPnl != null) {
+        hypotheticalResult =
+          hypotheticalPnl > 0
+            ? "win"
+            : hypotheticalPnl < 0
+              ? "loss"
+              : "breakeven";
+      }
+    }
 
     const tradeToSave = {
       userId,
       accountId: new mongoose.Types.ObjectId(accountId),
       marketType,
       symbol,
+      canonicalSymbol: canonicalSymbol || undefined,
+      providerSymbol: providerSymbol || undefined,
+      dataProvider: dataProvider || undefined,
+      exchange: exchange || undefined,
+      instrumentName: instrumentName || undefined,
       tradeDirection,
       entryPrice: Number(entryPrice),
       stoplossPrice: Number(stoplossPrice),
@@ -376,10 +518,20 @@ const AddTrade = async (req, res) => {
 
       rr: rr == null ? 0 : Number(rr),
       pnl: normalizedAccounting.pnl,
+      hypotheticalPnl,
+      hypotheticalResult,
+      pnlReviewRequired,
+      positionSize:
+        positionSize == null || positionSize === ""
+          ? null
+          : Number(positionSize),
+      realizedPnlBeforeMissed: preservedRealizedPnl,
       slippage: normalizedAccounting.slippage,
       commission: normalizedAccounting.commission,
       tradeResult: normalizedAccounting.tradeResult,
       riskAmount: riskAmount == null ? 0 : Number(riskAmount),
+      initialRiskAmount: riskAmount == null ? 0 : Number(riskAmount),
+      initialStoplossPrice: Number(stoplossPrice),
       riskPercent: riskPercent == null ? 0 : Number(riskPercent),
       tradeMode: normalizedTradeMode,
       balanceAfterTrade:
@@ -402,7 +554,7 @@ const AddTrade = async (req, res) => {
 
     const enteredAt = tradeToSave.entryTime;
     const exitedAt =
-      tradeToSave.tradeStatus === "exited"
+      ["exited", "missed"].includes(tradeToSave.tradeStatus)
         ? resolvedExitTime || entryTimestamp
         : null;
     const durationFields = getDurationFields(enteredAt, exitedAt);
@@ -412,7 +564,7 @@ const AddTrade = async (req, res) => {
     tradeToSave.durationHours = durationFields.durationHours;
     tradeToSave.durationText = durationFields.durationText;
     tradeToSave.exitTimestamps =
-      tradeToSave.tradeStatus === "exited"
+      ["exited", "missed"].includes(tradeToSave.tradeStatus)
         ? normalizedExitTimestamps.length > 0
           ? normalizedExitTimestamps
           : tradeToSave.exitedPrice.map((lvl) => ({
@@ -528,7 +680,12 @@ const getAllTrades = async (req, res) => {
     }
 
     if (symbol) {
-      query.symbol = { $regex: symbol, $options: "i" };
+      const escapedSymbol = String(symbol).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      query.$or = [
+        { symbol: { $regex: escapedSymbol, $options: "i" } },
+        { canonicalSymbol: { $regex: escapedSymbol, $options: "i" } },
+        { providerSymbol: { $regex: escapedSymbol, $options: "i" } },
+      ];
     }
 
     if (marketType) query.marketType = marketType;
@@ -636,11 +793,19 @@ const getAllTrades = async (req, res) => {
 
 const getTradeByID = async (req, res) => {
   try {
-    const trade = await Trade.findById(req.params.id)
+    const userId = req.userID || req.user?._id;
+    if (!userId) return res.status(401).json({ message: "Unauthorized" });
+
+    const trade = await Trade.findOne({
+      _id: req.params.id,
+      userId,
+      deleted: { $ne: true },
+    })
       .populate("tags", "name colour")
       .populate("strategy", "name description")
       .lean();
 
+    if (!trade) return res.status(404).json({ message: "Trade not found" });
     res.status(200).json(normalizeTradeResponse(trade));
   } catch (err) {
     res.status(400).json({ message: err.message });
@@ -670,6 +835,7 @@ const closeTradeByID = async (req, res, next) => {
       tradeConfidence,
       confidence,
       strategy,
+      tradeStatus: requestedTradeStatus,
     } = req.body;
 
     const trade = await Trade.findById(tradeId).lean();
@@ -685,6 +851,26 @@ const closeTradeByID = async (req, res, next) => {
 
     if (!hasExitLevels) {
       const update = {};
+
+      const requestedStatus =
+        (requestedTradeStatus || "").toString().trim().toLowerCase();
+      if (requestedStatus === "missed") {
+        update.tradeStatus = "missed";
+        update.pnl = 0;
+        update.slippage = 0;
+        update.commission = 0;
+        update.riskAmount = 0;
+        update.riskPercent = 0;
+        update.rr = 0;
+        update.tradeResult = "missed";
+        update.hypotheticalPnl = trade.hypotheticalPnl ?? null;
+        update.hypotheticalResult = trade.hypotheticalResult || "pending";
+        update.realizedPnlBeforeMissed =
+          trade.realizedPnlBeforeMissed ??
+          (trade.pnl != null ? trade.pnl : null);
+      } else if (requestedStatus === "exited") {
+        update.tradeStatus = "exited";
+      }
 
       if (session !== undefined) {
         update.session = (session || "").toString().trim().toLowerCase();
@@ -834,27 +1020,82 @@ const closeTradeByID = async (req, res, next) => {
       .toString()
       .toLowerCase()
       .trim();
-    if (rawStatus !== "live") {
+    if (!["live", "exited", "closed", "missed"].includes(rawStatus)) {
       return res.status(409).json({
         message: `Trade is not live (current status: ${trade.tradeStatus})`,
       });
     }
+    const targetStatus =
+      (requestedTradeStatus || "").toString().trim().toLowerCase() ||
+      (rawStatus === "missed" ? "missed" : "exited");
 
-    const update = {
-      exitedPrice: exitedPrice.map((lvl) => ({
-        price: Number(lvl.price),
-        volume: Number(lvl.volume),
-      })),
-      pnl: pnl !== undefined ? safePnl : (trade.pnl ?? 0),
-      rr: rr !== undefined ? Number(rr) : (trade.rr ?? 0),
-      tradeResult: safeTradeResult || trade.tradeResult || "breakeven",
-      balanceAfterTrade:
-        balanceAfterTrade !== undefined
-          ? Number(balanceAfterTrade)
-          : (trade.balanceAfterTrade ?? null),
-      tradeStatus: "closed",
-      closedBy: userId,
-    };
+    if (!["live", "exited", "missed"].includes(targetStatus)) {
+      return res.status(400).json({ message: "Invalid trade status" });
+    }
+
+    const normalizedExitedPrice = exitedPrice.map((lvl) => ({
+      price: Number(lvl.price),
+      volume: Number(lvl.volume),
+    }));
+    let update;
+
+    if (targetStatus === "missed") {
+      const candidate = {
+        ...trade,
+        exitedPrice: normalizedExitedPrice,
+      };
+      const calculatedHypotheticalPnl =
+        calculateHypotheticalPnl(candidate);
+      const hasIncomingPnl = Number.isFinite(Number(pnl));
+      const hypotheticalPnl = hasIncomingPnl
+        ? roundCurrency(Number(pnl))
+        : calculatedHypotheticalPnl;
+      const hypotheticalResult =
+        hypotheticalPnl == null
+          ? "pending"
+          : hypotheticalPnl > 0
+            ? "win"
+            : hypotheticalPnl < 0
+              ? "loss"
+              : "breakeven";
+
+      update = {
+        exitedPrice: normalizedExitedPrice,
+        pnl: 0,
+        rr: 0,
+        slippage: 0,
+        commission: 0,
+        riskAmount: 0,
+        riskPercent: 0,
+        tradeResult: "missed",
+        hypotheticalPnl,
+        hypotheticalResult,
+        pnlReviewRequired:
+          hypotheticalPnl == null && !hasIncomingPnl,
+        balanceAfterTrade: trade.balanceAfterTrade ?? null,
+        tradeStatus: "missed",
+        realizedPnlBeforeMissed:
+          rawStatus === "exited" || rawStatus === "closed"
+            ? (trade.pnl ?? trade.realizedPnlBeforeMissed ?? null)
+            : (trade.realizedPnlBeforeMissed ?? null),
+      };
+    } else {
+      update = {
+        exitedPrice: normalizedExitedPrice,
+        pnl: pnl !== undefined ? safePnl : (trade.pnl ?? 0),
+        rr: rr !== undefined ? Number(rr) : (trade.rr ?? 0),
+        tradeResult: safeTradeResult || trade.tradeResult || "breakeven",
+        balanceAfterTrade:
+          balanceAfterTrade !== undefined
+            ? Number(balanceAfterTrade)
+            : (trade.balanceAfterTrade ?? null),
+        tradeStatus: "exited",
+      };
+      if (rawStatus === "missed") {
+        update.hypotheticalPnl = trade.hypotheticalPnl ?? null;
+        update.hypotheticalResult = trade.hypotheticalResult || "pending";
+      }
+    }
 
     let parsedExitTimestamps = exitTimestamps;
     if (typeof parsedExitTimestamps === "string") {
@@ -912,7 +1153,7 @@ const closeTradeByID = async (req, res, next) => {
     update.durationHours = durationFields.durationHours;
     update.durationText = durationFields.durationText;
 
-    const filter = { _id: tradeId, userId: userId, tradeStatus: "live" };
+    const filter = { _id: tradeId, userId: userId };
     const opts = { new: true, returnDocument: "after" };
     const updated = await Trade.findOneAndUpdate(filter, update, opts)
       .populate("tags", "name colour")

@@ -8,6 +8,7 @@ import { useAuth } from "../../../store/Auth";
 import { AccountContext } from "../../../context/AccountContext";
 import { SkeletonCard, SkeletonInput, SkeletonTableRow, SkeletonText } from "../../ui/skeleton/Skeleton";
 import { TradeHistoryTradeModal } from "./TradeHistoryTradeModal";
+import { useUnrealizedMetrics } from "../../../hooks/useUnrealizedMetrics";
 
 const defaultFilters = {
   symbol: "",
@@ -42,6 +43,7 @@ export const TradeHistory = () => {
     loading,
     totalTrades,
   } = useTrades();
+  const unrealizedMetrics = useUnrealizedMetrics(trades);
 
   const [filters, setFilters] = useState(() => ({
     ...defaultFilters,
@@ -428,7 +430,12 @@ export const TradeHistory = () => {
             ))}
           </div>
         ) : (
-          <TradeCard savedTrade={trades} currentPage={page} onTradeClick={handleTradeClick} />
+          <TradeCard
+            savedTrade={trades}
+            currentPage={page}
+            onTradeClick={handleTradeClick}
+            unrealizedMetrics={unrealizedMetrics}
+          />
         )}
 
         <Pagination
@@ -441,6 +448,13 @@ export const TradeHistory = () => {
           trade={selectedTrade}
           page={page}
           returnFilters={filters}
+          unrealizedMetric={
+            selectedTrade
+              ? unrealizedMetrics[String(
+                  selectedTrade._id ?? selectedTrade.id ?? selectedTrade.tradeNumber,
+                )]
+              : null
+          }
           onClose={handleCloseTradeModal}
         />
       </div>

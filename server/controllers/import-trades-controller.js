@@ -292,14 +292,55 @@ const importTradesController = async (req, res) => {
             strategy: strategyId,
             session: normalized.sessionName || "",
             tradeStatus: normalized.tradeStatus,
-            tradeResult: normalized.tradeResult,
+            tradeResult:
+              normalized.tradeStatus === "missed"
+                ? "missed"
+                : normalized.tradeResult,
             isImported: true,
             rr: Number.isFinite(normalized.rr) ? normalized.rr : 0,
-            pnl: Number.isFinite(normalized.pnl) ? normalized.pnl : 0,
-            riskAmount: Number.isFinite(normalized.riskAmount)
+            pnl:
+              normalized.tradeStatus === "missed"
+                ? 0
+                : Number.isFinite(normalized.pnl)
+                  ? normalized.pnl
+                  : 0,
+            hypotheticalPnl:
+              normalized.tradeStatus === "missed"
+                ? Number.isFinite(normalized.pnl)
+                  ? normalized.pnl
+                  : null
+                : null,
+            hypotheticalResult:
+              normalized.tradeStatus === "missed"
+                ? Number.isFinite(normalized.pnl)
+                  ? normalized.pnl > 0
+                    ? "win"
+                    : normalized.pnl < 0
+                      ? "loss"
+                      : "breakeven"
+                  : "pending"
+                : "pending",
+            pnlReviewRequired:
+              normalized.tradeStatus === "missed" &&
+              (!Array.isArray(normalized.exitedPrice) ||
+                normalized.exitedPrice.length === 0) &&
+              Number.isFinite(normalized.pnl),
+            slippage: normalized.tradeStatus === "missed" ? 0 : 0,
+            commission: normalized.tradeStatus === "missed" ? 0 : 0,
+            riskAmount: normalized.tradeStatus === "missed"
+              ? 0
+              : Number.isFinite(normalized.riskAmount)
               ? normalized.riskAmount
               : 0,
-            riskPercent: Number.isFinite(normalized.riskPercent)
+            initialRiskAmount: normalized.tradeStatus === "missed"
+              ? 0
+              : Number.isFinite(normalized.riskAmount)
+              ? normalized.riskAmount
+              : 0,
+            initialStoplossPrice: normalized.stoplossPrice,
+            riskPercent: normalized.tradeStatus === "missed"
+              ? 0
+              : Number.isFinite(normalized.riskPercent)
               ? normalized.riskPercent
               : 0,
             balanceAfterTrade: Number.isFinite(normalized.balanceAfterTrade)

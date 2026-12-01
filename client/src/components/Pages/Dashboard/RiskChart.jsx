@@ -1,5 +1,5 @@
 // src/components/Pages/Dashboard/RiskChart.jsx
-import React, { useContext } from "react";
+import React from "react";
 import styles from "./dashboard.module.css";
 import {
   LineChart,
@@ -10,7 +10,6 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { PerformanceContext } from "../../../context/PerformanceContext";
 
 const chartVar = (name, fallback) => {
   if (typeof window === "undefined") return fallback;
@@ -20,19 +19,54 @@ const chartVar = (name, fallback) => {
   return value || fallback;
 };
 
-const RiskChart = ({ trades }) => {
-  const { performance } = useContext(PerformanceContext);
+const RiskChart = ({ trades, performance }) => {
   const accentColor = chartVar("--accent-primary", "var(--accent-primary)");
   const neutralColor = chartVar("--color-neutral", "var(--color-neutral)");
 
   const data = trades.map((trade, index) => ({
     tradeNumber: index + 1,
-    riskAmount: parseFloat(trade.riskamount) || 0,
+    riskAmount: parseFloat(trade.riskAmount ?? trade.riskamount) || 0,
     riskPercent: parseFloat(trade.riskPercent) || 0,
   }));
+  const isFlatRisk = data.every(
+    (item) =>
+      item.riskAmount === data[0]?.riskAmount &&
+      item.riskPercent === data[0]?.riskPercent,
+  );
+  const hasRiskValues = data.some(
+    (item) => item.riskAmount !== 0 || item.riskPercent !== 0,
+  );
 
   if (data.length === 0) {
     return <p>No trades available for Risk chart.</p>;
+  }
+
+  if (isFlatRisk) {
+    return hasRiskValues ? (
+      <div className={styles.chartcontainer}>
+        <p className={styles.chartLoadingText}>
+          Risk is consistent across the selected trades.
+        </p>
+        <div className={styles.statsGrid}>
+          <div className={styles.statCard}>
+            <p className={styles.statLabel}>Risk per Trade</p>
+            <p className={styles.statValue}>
+              ${data[0].riskAmount.toFixed(2)}
+            </p>
+          </div>
+          <div className={styles.statCard}>
+            <p className={styles.statLabel}>Risk Percent</p>
+            <p className={styles.statValue}>
+              {data[0].riskPercent.toFixed(2)}%
+            </p>
+          </div>
+        </div>
+      </div>
+    ) : (
+      <p className={styles.chartLoadingText}>
+        Risk values are unavailable for the selected trades.
+      </p>
+    );
   }
 
   // Hide dots if too many trades

@@ -201,10 +201,10 @@ export const TradeStatus = ({ trade, handleChange, onExitChange }) => {
         </div>
       </div>
 
-      {trade.tradeStatus === "exited" && (
+      {(trade.tradeStatus === "exited" || trade.tradeStatus === "missed") && (
         <div className={styles.outcomePanel}>
           <div className={styles.outcomeHeaderRow}>
-            <h4>Exit Details</h4>
+            <h4>{trade.tradeStatus === "missed" ? "Hypothetical Exit" : "Exit Details"}</h4>
 
             <label className={styles.checkboxPill}>
               <input

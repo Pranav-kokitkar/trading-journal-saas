@@ -1,9 +1,9 @@
 import styles from "./addtrade.module.css";
-import { InputField } from "../../InputField";
+import { InstrumentSelector } from "./InstrumentSelector";
 import { useAuth } from "../../../store/Auth";
 import { useEffect, useState } from "react";
 
-export const TradeSetup = ({ trade, handleChange }) => {
+export const TradeSetup = ({ trade, handleChange, onInstrumentSelect }) => {
   const { authorizationToken } = useAuth();
   const [strategies, setStrategies] = useState([]);
 
@@ -48,17 +48,17 @@ export const TradeSetup = ({ trade, handleChange }) => {
               <option value="forex">Forex</option>
               <option value="crypto">Crypto</option>
               <option value="stocks">Stocks</option>
+              <option value="commodities">Commodities</option>
+              <option value="indices">Indices</option>
+              <option value="futures">Futures</option>
             </select>
           </div>
 
-          <InputField
-            label="Symbol"
-            type="text"
-            placeholder="e.g., BTCUSD"
-            name="symbol"
-            value={trade.symbol}
-            onChange={handleChange}
-            required={true}
+          <InstrumentSelector
+            marketType={trade.marketType}
+            trade={trade}
+            handleChange={handleChange}
+            onSelect={onInstrumentSelect}
           />
         </div>
 

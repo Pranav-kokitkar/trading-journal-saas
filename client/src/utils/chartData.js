@@ -1,20 +1,101 @@
+const isClosedTrade = (trade) =>
+  ["closed", "exited"].includes(
+    String(trade?.tradeStatus || "").trim().toLowerCase(),
+  );
+
 // Equity Curve
 export const getEquityCurveData = (trades) => {
-  const sortedTrades = [...(trades || [])].sort((a, b) => {
-    const tradeNumberA = Number(a?.tradeNumber);
-    const tradeNumberB = Number(b?.tradeNumber);
+  const sortedTrades = (Array.isArray(trades) ? trades : [])
+    .filter(isClosedTrade)
+    .map((trade, index) => ({ trade, index }))
+    .sort((a, b) => {
+      const timeA = Date.parse(
+        a.trade?.dateTime || a.trade?.entryTime || a.trade?.dateNtime || "",
+      );
+      const timeB = Date.parse(
+        b.trade?.dateTime || b.trade?.entryTime || b.trade?.dateNtime || "",
+      );
+      if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) {
+        return timeA - timeB;
+      }
 
-    if (Number.isFinite(tradeNumberA) && Number.isFinite(tradeNumberB)) {
-      return tradeNumberA - tradeNumberB;
-    }
+      const numberA = Number(a.trade?.tradeNumber);
+      const numberB = Number(b.trade?.tradeNumber);
+      if (Number.isFinite(numberA) && Number.isFinite(numberB) && numberA !== numberB) {
+        return numberA - numberB;
+      }
+      return a.index - b.index;
+    });
 
-    return new Date(a?.dateTime || 0) - new Date(b?.dateTime || 0);
+  const points = sortedTrades.flatMap(({ trade }, index) => {
+    const balance = toFiniteNumber(trade?.balanceAfterTrade);
+    if (balance === null) return [];
+    const storedNumber = toFiniteNumber(trade?.tradeNumber);
+    const x = storedNumber ?? index + 1;
+    return [{
+      x,
+      y: balance,
+      label: `Trade #${x}`,
+      trade,
+    }];
   });
 
-  return sortedTrades.map((t) => ({
-    x: t.tradeNumber,
-    y: parseFloat(t.balanceAfterTrade),
-  }));
+  const firstTradeWithPnl = points.find((point) =>
+    toFiniteNumber(point.trade?.pnl) !== null,
+  );
+  if (firstTradeWithPnl) {
+    const startingBalance =
+      firstTradeWithPnl.y - Number(firstTradeWithPnl.trade.pnl);
+    if (Number.isFinite(startingBalance)) {
+      points.unshift({
+        x: firstTradeWithPnl.x - 1,
+        y: startingBalance,
+        label: "Starting balance",
+      });
+    }
+  }
+
+  return points;
+};
+
+const toFiniteNumber = (value) => {
+  if (
+    value === null ||
+    value === undefined ||
+    (typeof value === "string" && value.trim() === "")
+  ) {
+    return null;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+};
+
+export const getPnlChartData = (trades) =>
+  (Array.isArray(trades) ? trades : []).flatMap((trade, index) => {
+    if (!isClosedTrade(trade)) return [];
+    const pnl = toFiniteNumber(trade?.pnl);
+    return pnl === null ? [] : [{ tradeNumber: index + 1, pnl }];
+  });
+
+export const getPnlDomain = (data) => {
+  const values = (Array.isArray(data) ? data : [])
+    .map((item) => toFiniteNumber(item?.pnl))
+    .filter((value) => value !== null);
+  if (values.length === 0) return [0, 1];
+
+  const minimum = Math.min(...values);
+  const maximum = Math.max(...values);
+  const padding = Math.max((maximum - minimum) * 0.1, Math.max(Math.abs(minimum), Math.abs(maximum)) * 0.05, 0.5);
+  return [Math.min(0, minimum - padding), Math.max(0, maximum + padding)];
+};
+
+export const getPnlExtremes = (data) => {
+  const values = (Array.isArray(data) ? data : [])
+    .map((item) => toFiniteNumber(item?.pnl))
+    .filter((value) => value !== null);
+  return values.length === 0
+    ? { bestTrade: null, worstTrade: null }
+    : { bestTrade: Math.max(...values), worstTrade: Math.min(...values) };
 };
 
 // Win vs Loss Pie

@@ -18,6 +18,11 @@ export interface TradeLike {
   tradeNumber?: string | number;
   symbol?: string;
   marketType?: string;
+  canonicalSymbol?: string;
+  providerSymbol?: string;
+  dataProvider?: string;
+  exchange?: string;
+  instrumentName?: string;
   tradeDirection?: string;
   tradedirection?: string;
   entryPrice?: string | number;
@@ -28,6 +33,19 @@ export interface TradeLike {
   dateTime?: string | number | Date;
   dateNtime?: string | number | Date;
   tradeDate?: string | number | Date;
+  dateNtime?: string | number | Date;
+  tradeStatus?: string;
+  tradeMode?: string;
+  tradeType?: string;
+  trade_type?: string;
+  initialStoplossPrice?: string | number;
+  excursions?: {
+    asOf?: string | number | Date | null;
+    mfeR?: string | number | null;
+    maeR?: string | number | null;
+    maxFavorablePrice?: string | number | null;
+    maxAdversePrice?: string | number | null;
+  } | null;
 }
 
 export interface HistoricalCandle {
@@ -52,6 +70,15 @@ export interface HistoricalCandleResult {
 }
 
 import { API_BASE_URL } from "../config/api";
+import {
+  getBinanceCommodityProviderSymbol,
+  getYahooForexProviderSymbol,
+  getYahooMarketProviderSymbol,
+  normalizeBinanceSymbol,
+} from "./instrumentSymbols.js";
+import { buildExcursionHistoricalWindow } from "./excursionWindow.js";
+export { buildExcursionHistoricalWindow };
+export { normalizeBinanceSymbol };
 
 const BINANCE_PROXY_URL = `${API_BASE_URL}/market-data/binance/klines`;
 const YAHOO_PROXY_URL = `${API_BASE_URL}/market-data/yahoo/chart`;
@@ -71,17 +98,6 @@ const INTERVAL_SECONDS: Record<BinanceInterval, number> = {
   "1d": 86400,
 };
 
-const SUPPORTED_QUOTES = [
-  "USDT",
-  "USDC",
-  "FDUSD",
-  "BUSD",
-  "BTC",
-  "ETH",
-  "BNB",
-  "TRY",
-  "EUR",
-];
 const FX_CURRENCIES = [
   "USD",
   "EUR",
@@ -157,6 +173,17 @@ const YAHOO_INTERVAL_SECONDS: Record<string, number> = {
   "1d": 86400,
 };
 
+export const getHistoricalIntervalSeconds = (
+  interval: string | null | undefined,
+): number | null => {
+  const match = /^(\d+)(m|h|d)$/.exec(String(interval || ""));
+  if (!match) return null;
+  const unitSeconds =
+    match[2] === "m" ? 60 : match[2] === "h" ? 3600 : 86400;
+  const seconds = Number(match[1]) * unitSeconds;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+};
+
 const toNumber = (value: unknown): number | null => {
   const numeric = typeof value === "number" ? value : Number(value);
   return Number.isFinite(numeric) ? numeric : null;
@@ -203,13 +230,25 @@ const isStockTrade = (trade: TradeLike | null | undefined) => {
   return marketType.includes("stock") || marketType.includes("equity");
 };
 
+const isYahooMarketTrade = (trade: TradeLike | null | undefined) =>
+  ["commodities", "indices", "futures"].includes(
+    (trade?.marketType ?? "").toString().trim().toLowerCase(),
+  );
+
 const resolveMarketProvider = (
   trade: TradeLike | null | undefined,
 ): MarketProvider | null => {
   if (!trade?.symbol) return null;
   if ((trade.marketType ?? "").toString().toLowerCase().includes("crypto"))
     return "binance";
-  if (isForexTrade(trade) || isStockTrade(trade)) return "yahoo";
+  if (getBinanceCommodityProviderSymbol(trade)) return "binance";
+  if (
+    isForexTrade(trade) ||
+    isStockTrade(trade) ||
+    (isYahooMarketTrade(trade) && getYahooMarketProviderSymbol(trade))
+  ) {
+    return "yahoo";
+  }
   return null;
 };
 
@@ -240,48 +279,49 @@ export const getTradeDirection = (
 export const getNumericField = (value: unknown): number | null =>
   toNumber(value);
 
-export const normalizeBinanceSymbol = (
-  trade: TradeLike | null | undefined,
-): string | null => {
-  const rawSymbol = (trade?.symbol ?? "").toString().trim().toUpperCase();
-  if (!rawSymbol) return null;
-
-  const normalized = rawSymbol.replace(/[^A-Z0-9/]/g, "");
-  if (normalized.includes("/")) {
-    const pair = normalized.replace("/", "");
-    if (!pair.length) return null;
-    if (pair.endsWith("USD") && !pair.endsWith("USDT")) {
-      return `${pair.slice(0, -3)}USDT`;
-    }
-    return pair;
-  }
-
-  if (SUPPORTED_QUOTES.some((quote) => normalized.endsWith(quote))) {
-    return normalized;
-  }
-
-  const marketType = (trade?.marketType ?? "").toString().toLowerCase();
-  if (!marketType.includes("crypto")) return null;
-
-  if (normalized.endsWith("USD") && !normalized.endsWith("USDT")) {
-    return `${normalized.slice(0, -3)}USDT`;
-  }
-
-  return `${normalized}USDT`;
-};
-
 const normalizeYahooSymbol = (
   trade: TradeLike | null | undefined,
 ): string | null => {
   const rawSymbol = (trade?.symbol ?? "").toString().trim().toUpperCase();
   if (!rawSymbol) return null;
 
+  const providerSymbol = String(trade?.providerSymbol ?? "")
+    .trim()
+    .toUpperCase();
+  const dataProvider = String(trade?.dataProvider ?? "")
+    .trim()
+    .toLowerCase();
+  if (providerSymbol) {
+    if (dataProvider !== "yahoo") return null;
+    if (isForexTrade(trade)) {
+      return getYahooForexProviderSymbol(trade) === providerSymbol
+        ? providerSymbol
+        : null;
+    }
+    if (isStockTrade(trade) && /^[A-Z0-9.^=-]{1,20}$/.test(providerSymbol)) {
+      const canonicalSymbol = String(
+        trade?.canonicalSymbol ?? rawSymbol,
+      ).trim().toUpperCase();
+      return providerSymbol === canonicalSymbol ? providerSymbol : null;
+    }
+    if (isYahooMarketTrade(trade)) {
+      return getYahooMarketProviderSymbol(trade);
+    }
+    return null;
+  }
+
   const normalized = rawSymbol.replace(/\s+/g, "").replace(/\//g, "");
   if (!normalized) return null;
 
   if (isForexTrade(trade)) {
-    if (normalized.endsWith("=X")) return normalized;
-    return `${normalized}=X`;
+    return getYahooForexProviderSymbol({
+      marketType: trade?.marketType,
+      symbol: rawSymbol,
+    });
+  }
+
+  if (isYahooMarketTrade(trade)) {
+    return getYahooMarketProviderSymbol(trade);
   }
 
   return normalized;
@@ -506,7 +546,11 @@ export const fetchYahooCandles = async ({
 
 export const fetchHistoricalCandlesForTrade = async (
   trade: TradeLike,
-  options: { signal?: AbortSignal; timeframe?: TradeReplayTimeframe } = {},
+  options: {
+    signal?: AbortSignal;
+    timeframe?: TradeReplayTimeframe;
+    strictExitWindow?: boolean;
+  } = {},
 ): Promise<HistoricalCandleResult> => {
   const entryTime = getTradeEntryTimestamp(trade);
   const exitTime = getTradeExitTimestamp(trade);
@@ -541,6 +585,20 @@ export const fetchHistoricalCandlesForTrade = async (
     };
   }
 
+  if (options.strictExitWindow && (!exitTime || exitTime <= entryTime)) {
+    return {
+      provider,
+      symbol: null,
+      interval: null,
+      entryTime,
+      exitTime,
+      windowStart: null,
+      windowEnd: null,
+      candles: [],
+      reason: "A valid trade exit time is required for excursion history.",
+    };
+  }
+
   if (provider === "binance") {
     const symbol = normalizeBinanceSymbol(trade);
 
@@ -559,12 +617,17 @@ export const fetchHistoricalCandlesForTrade = async (
     }
 
     const interval = resolveBinanceInterval(entryTime, exitTime);
-    const { windowStart, windowEnd, limit } = buildHistoricalWindow(
-      entryTime,
-      exitTime,
-      interval,
-      options.timeframe,
-    );
+    const strictWindow =
+      options.strictExitWindow && exitTime
+        ? buildExcursionHistoricalWindow(
+            entryTime,
+            exitTime,
+            INTERVAL_SECONDS[interval],
+          )
+        : null;
+    const { windowStart, windowEnd, limit } =
+      strictWindow ||
+      buildHistoricalWindow(entryTime, exitTime, interval, options.timeframe);
 
     const candles = await fetchBinanceCandles({
       symbol,
@@ -604,12 +667,22 @@ export const fetchHistoricalCandlesForTrade = async (
   }
 
   const interval = resolveYahooInterval(trade, entryTime, exitTime);
-  const { windowStart, windowEnd } = buildHistoricalWindowBySeconds(
-    entryTime,
-    exitTime,
-    YAHOO_INTERVAL_SECONDS[interval] ?? 3600,
-    REPLAY_TIMEFRAME_MULTIPLIER[options.timeframe ?? "1M"] ?? 1,
-  );
+  const strictWindow =
+    options.strictExitWindow && exitTime
+      ? buildExcursionHistoricalWindow(
+          entryTime,
+          exitTime,
+          YAHOO_INTERVAL_SECONDS[interval] ?? 3600,
+        )
+      : null;
+  const { windowStart, windowEnd } =
+    strictWindow ||
+    buildHistoricalWindowBySeconds(
+      entryTime,
+      exitTime,
+      YAHOO_INTERVAL_SECONDS[interval] ?? 3600,
+      REPLAY_TIMEFRAME_MULTIPLIER[options.timeframe ?? "1M"] ?? 1,
+    );
 
   const candles = await fetchYahooCandles({
     symbol: yahooSymbol,

@@ -37,6 +37,17 @@ const read = (obj, ...keys) => {
   return undefined;
 };
 
+const normalizeTradeDirection = (trade) => {
+  const direction = String(
+    read(trade, "tradeDirection", "tradedirection") || "",
+  )
+    .trim()
+    .toLowerCase();
+  if (direction === "long" || direction === "buy") return "long";
+  if (direction === "short" || direction === "sell") return "short";
+  return null;
+};
+
 const DirectionChart = ({ trades }) => {
   if (!Array.isArray(trades) || trades.length === 0) {
     return <p>No trades available for Direction chart.</p>;
@@ -54,16 +65,10 @@ const DirectionChart = ({ trades }) => {
 
   // Separate Long and Short trades (case-insensitive, flexible keys)
   const longTrades = source.filter(
-    (trade) =>
-      String(
-        read(trade, "tradeDirection", "tradedirection") || ""
-      ).toLowerCase() === "long"
+    (trade) => normalizeTradeDirection(trade) === "long"
   );
   const shortTrades = source.filter(
-    (trade) =>
-      String(
-        read(trade, "tradeDirection", "tradedirection") || ""
-      ).toLowerCase() === "short"
+    (trade) => normalizeTradeDirection(trade) === "short"
   );
 
   // Count wins (case-insensitive)
