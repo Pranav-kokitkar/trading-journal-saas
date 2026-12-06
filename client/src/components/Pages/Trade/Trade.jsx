@@ -58,6 +58,10 @@ export const Trade = () => {
   const [exitLevels, setExitLevels] = useState([]);
   const [tradeStatus, setTradeStatus] = useState("live");
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [complianceEvaluations, setComplianceEvaluations] = useState([]);
+  const [complianceLoading, setComplianceLoading] = useState(false);
+  const [complianceError, setComplianceError] = useState("");
+  const [isReevaluating, setIsReevaluating] = useState(false);
   const [activeTab, setActiveTab] = useState("chart");
   const [selectedScreenshots, setSelectedScreenshots] = useState([]);
   const [fullscreenScreenshot, setFullscreenScreenshot] = useState(null);
@@ -152,6 +156,15 @@ export const Trade = () => {
 
   // Use trade from context if available, otherwise fall back to fetchedTrade
   const trade = fetchedTrade || contextTrade;
+  const tradeId = trade?._id ?? trade?.id;
+  const currentTradeIndex = trades.findIndex(
+    (item) => String(item._id ?? item.id ?? item.tradeNumber) === String(tradeId),
+  );
+  const previousTrade = currentTradeIndex > 0 ? trades[currentTradeIndex - 1] : null;
+  const nextTrade =
+    currentTradeIndex >= 0 && currentTradeIndex < trades.length - 1
+      ? trades[currentTradeIndex + 1]
+      : null;
   const isLiveTrade = String(trade?.tradeStatus || "").toLowerCase() === "live";
   const unrealizedMetrics = useUnrealizedMetrics(trade ? [trade] : []);
   const unrealizedMetric = trade
@@ -205,6 +218,43 @@ export const Trade = () => {
     : tradeScreenshots.slice(0, 2);
   const hiddenScreenshotCount = Math.max(tradeScreenshots.length - 2, 0);
   const fullscreenScreenshotIndex = tradeScreenshots.indexOf(fullscreenScreenshot);
+
+  useEffect(() => {
+    if (!tradeId || !authorizationToken) {
+      setComplianceEvaluations([]);
+      return;
+    }
+
+    let isCurrent = true;
+    const fetchCompliance = async () => {
+      setComplianceLoading(true);
+      setComplianceError("");
+      try {
+        const response = await fetch(
+          `${API_BASE_URL}/compliance/trades/${tradeId}`,
+          { headers: { Authorization: authorizationToken } },
+        );
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(data?.message || "Unable to load trading rule checks");
+        }
+        if (isCurrent) {
+          setComplianceEvaluations(Array.isArray(data) ? data : []);
+        }
+      } catch (error) {
+        if (isCurrent) {
+          setComplianceError(error.message || "Unable to load trading rule checks");
+        }
+      } finally {
+        if (isCurrent) setComplianceLoading(false);
+      }
+    };
+
+    fetchCompliance();
+    return () => {
+      isCurrent = false;
+    };
+  }, [authorizationToken, tradeId]);
 
   // keep tradeStatus synced when we have trade
   useEffect(() => {
@@ -292,7 +342,7 @@ export const Trade = () => {
 
         if (res.ok) {
           const data = await res.json();
-          setFetchedTrade(data);
+          setFetchedTrade(data?.trade || data);
         } else {
           console.error("Failed to fetch trade by id:", res.status);
         }
@@ -382,13 +432,13 @@ export const Trade = () => {
 
   const handleSave = async () => {
     if (!Array.isArray(exitLevels) || exitLevels.length === 0) {
-      alert("Please enter at least one exit price.");
+      toastHelper.warning("Please enter at least one exit price.");
       return;
     }
 
     const totalPct = exitLevels.reduce((s, l) => s + Number(l.volume || 0), 0);
     if (totalPct > 0 && Math.abs(totalPct - 100) > 0.1) {
-      alert(
+      toastHelper.warning(
         "Total exit volume must equal 100% (or leave volumes 0 if using absolute qty).",
       );
       return;
@@ -467,7 +517,7 @@ export const Trade = () => {
       navigate(`/app/trade/${id}`, { replace: true, state: historyState });
     } catch (err) {
       console.error("Error saving trade exit:", err);
-      alert(err.message || "Failed to save trade exit — check console");
+      toastHelper.error(err.message || "Failed to save trade exit — check console");
     } finally {
       setIsLoading(false);
     }
@@ -613,7 +663,17 @@ export const Trade = () => {
         : "neutral";
   const resultToneClass = isLiveTrade ? styles.liveResult : styles[resultColor];
   const directionColor =
-    trade.tradedirection?.toLowerCase() === "long" ? "long" : "short";
+    (trade.tradeDirection ?? trade.tradedirection)?.toLowerCase() === "long"
+      ? "long"
+      : (trade.tradeDirection ?? trade.tradedirection)?.toLowerCase() === "short"
+        ? "short"
+        : "neutral";
+  const directionLabel = formatDirectionLabel(
+    trade.tradeDirection ?? trade.tradedirection,
+  );
+  const resultLabel = resultValue
+    ? resultValue.charAt(0).toUpperCase() + resultValue.slice(1)
+    : "—";
   const formatCurrency = (val) => {
     const n = Number(val || 0);
     if (!Number.isFinite(n)) return "$0.00";
@@ -707,6 +767,17 @@ export const Trade = () => {
   const entryTime = formatDateTimeUtc(trade.entryTime ?? trade.dateTime ?? trade.dateNtime);
   const exitTime = formatDateTimeUtc(trade.exitTime);
   const duration = formatDuration(trade);
+  const riskAmount = Number(trade.riskAmount ?? trade.riskamount);
+  const realizedR =
+    Number.isFinite(pnlNumber) && Number.isFinite(riskAmount) && riskAmount > 0
+      ? pnlNumber / riskAmount
+      : null;
+  const formatExcursionValue = (pips, points) =>
+    Number.isFinite(pips)
+      ? `${pips.toFixed(1)} pips`
+      : Number.isFinite(points)
+        ? `${points.toFixed(2)} pts`
+        : "Unavailable";
   const sessionValue = formatSessionLabel(trade.session);
   const strategyValue =
     typeof trade.strategy === "object"
@@ -715,13 +786,47 @@ export const Trade = () => {
         (trade.strategy ? "Strategy selected" : null);
   const strategyDescription =
     typeof trade.strategy === "object"
-      ? trade.strategy?.description || "No strategy description added."
+      ? trade.strategy?.description || ""
       : null;
+
+  const reevaluateCompliance = async () => {
+    if (!tradeId || !authorizationToken || isReevaluating) return;
+    setIsReevaluating(true);
+    setComplianceError("");
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/compliance/trades/${tradeId}/re-evaluate`,
+        {
+          method: "POST",
+          headers: { Authorization: authorizationToken },
+        },
+      );
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(data?.message || "Unable to re-evaluate trading rules");
+      }
+      setComplianceEvaluations(Array.isArray(data?.evaluations) ? data.evaluations : []);
+      toastHelper.success("Trading rules re-evaluated");
+    } catch (error) {
+      setComplianceError(error.message || "Unable to re-evaluate trading rules");
+      toastHelper.error(error.message || "Unable to re-evaluate trading rules");
+    } finally {
+      setIsReevaluating(false);
+    }
+  };
+
+  const navigateToTrade = (selectedTrade) => {
+    const selectedTradeId =
+      selectedTrade?._id ?? selectedTrade?.id ?? selectedTrade?.tradeNumber;
+    if (selectedTradeId) {
+      navigate(`/app/trade/${selectedTradeId}`, { state: location.state });
+    }
+  };
 
   const handleScreenshotSelection = (event) => {
     const files = Array.from(event.target.files || []);
     if (files.length > remainingScreenshotSlots) {
-      alert(
+      toastHelper.warning(
         remainingScreenshotSlots > 0
           ? `You can upload up to ${remainingScreenshotSlots} more screenshots.`
           : `This trade already has the maximum of ${screenshotUploadLimit} screenshots.`,
@@ -742,17 +847,17 @@ export const Trade = () => {
 
   const uploadScreenshots = async () => {
     if (!trade?._id && !trade?.id) {
-      alert("Trade not found.");
+      toastHelper.error("Trade not found.");
       return;
     }
 
     if (!selectedScreenshots.length) {
-      alert("Please choose at least one screenshot.");
+      toastHelper.warning("Please choose at least one screenshot.");
       return;
     }
 
     if (!authorizationToken) {
-      alert("You are not authenticated. Please log in.");
+      toastHelper.error("You are not authenticated. Please log in.");
       return;
     }
 
@@ -780,7 +885,7 @@ export const Trade = () => {
         throw new Error(data?.message || "Failed to update screenshots");
       }
 
-      setFetchedTrade(data);
+      setFetchedTrade(data?.trade || data);
       setSelectedScreenshots([]);
       setShowAllScreenshots(true);
       setActiveTab("screenshots");
@@ -815,7 +920,7 @@ export const Trade = () => {
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.message || "Failed to delete screenshot");
 
-      setFetchedTrade(data);
+      setFetchedTrade(data?.trade || data);
       setFullscreenScreenshot(null);
       setScreenshotToDelete(null);
       if (typeof refreshTrades === "function") await refreshTrades();
@@ -842,32 +947,97 @@ export const Trade = () => {
     <section className={styles.trade}>
       <div className={styles.tradeContainer}>
         <header className={styles.header}>
-          <button
-            className={styles.backBtn}
-            onClick={() =>
-              navigate(historyState.from || "/app/trade-history", {
-                state:
-                  historyState.filters || typeof historyState.page === "number"
-                    ? {
-                        ...(typeof historyState.page === "number" ? { page: historyState.page } : {}),
-                        ...(historyState.filters ? { filters: historyState.filters } : {}),
-                      }
-                    : undefined,
-              })
-            }
-          >
-            ← Back
-          </button>
-          <div className={styles.headerTitle}>
-            <h2>
-              Trade Details: <span>{trade.symbol}</span>
-            </h2>
-            <p>{formatDateTimeUtc(trade.entryTime ?? trade.dateTime ?? trade.dateNtime)}</p>
+          <div className={styles.headerTop}>
+            <button
+              type="button"
+              className={styles.backBtn}
+              onClick={() =>
+                navigate(historyState.from || "/app/trade-history", {
+                  state:
+                    historyState.filters || typeof historyState.page === "number"
+                      ? {
+                          ...(typeof historyState.page === "number" ? { page: historyState.page } : {}),
+                          ...(historyState.filters ? { filters: historyState.filters } : {}),
+                        }
+                      : undefined,
+                })
+              }
+            >
+              ← Back
+            </button>
+            <div className={styles.headerTitle}>
+              <span className={styles.headerEyebrow}>Trade details</span>
+              <h2>{trade.symbol || "—"}</h2>
+              <div className={styles.headerBadges}>
+                <span className={`${styles.headerBadge} ${styles[directionColor]}`}>
+                  {directionLabel}
+                </span>
+                <span className={styles.headerBadge}>
+                  {String(trade.marketType || "—").toUpperCase()}
+                </span>
+                <span className={`${styles.headerBadge} ${resultToneClass}`}>
+                  {isLiveTrade ? "Live" : resultLabel}
+                </span>
+              </div>
+              <p>{entryTime}</p>
+            </div>
+            <div className={styles.headerActions}>
+              {(previousTrade || nextTrade) && (
+                <div className={styles.tradeNavigation} aria-label="Navigate trades">
+                  {previousTrade && (
+                    <button
+                      type="button"
+                      className={styles.headerSecondaryAction}
+                      onClick={() => navigateToTrade(previousTrade)}
+                    >
+                      ← Prev
+                    </button>
+                  )}
+                  {nextTrade && (
+                    <button
+                      type="button"
+                      className={styles.headerSecondaryAction}
+                      onClick={() => navigateToTrade(nextTrade)}
+                    >
+                      Next →
+                    </button>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                className={styles.headerSecondaryAction}
+                title="Edit trade notes"
+                onClick={() => {
+                  handleEdit();
+                  document.getElementById("trade-notes")?.scrollIntoView({
+                    behavior: "smooth",
+                    block: "center",
+                  });
+                }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className={styles.headerDeleteAction}
+                onClick={onDelete}
+              >
+                Delete
+              </button>
+            </div>
           </div>
-          <div
-            className={`${styles.marketType} ${trade.marketType?.toLowerCase()}`}
-          >
-            {trade.marketType || "—"}
+          <div className={styles.headerSummary}>
+            <div className={styles.headerSummaryItem}>
+              <span className={styles.metricLabel}>Net P&amp;L</span>
+              <strong className={styles[pnlColor]}>{formatCurrency(trade.pnl)}</strong>
+            </div>
+            <div className={styles.headerSummaryItem}>
+              <span className={styles.metricLabel}>Realized R</span>
+              <strong className={styles[pnlColor]}>
+                {realizedR === null ? "—" : `${realizedR > 0 ? "+" : ""}${realizedR.toFixed(2)}R`}
+              </strong>
+            </div>
           </div>
         </header>
 
@@ -886,7 +1056,7 @@ export const Trade = () => {
             onClick={() => setActiveTab("screenshots")}
             aria-pressed={activeTab === "screenshots"}
           >
-            Screenshots {hasScreenshots ? `(${tradeScreenshots.length})` : ""}
+            Screenshots ({tradeScreenshots.length})
           </button>
         </div>
 
@@ -980,7 +1150,7 @@ export const Trade = () => {
                 >
                   {showAllScreenshots
                     ? "Show less"
-                    : `Show all screenshots (${hiddenScreenshotCount})`}
+                    : `Show ${hiddenScreenshotCount} more screenshot${hiddenScreenshotCount === 1 ? "" : "s"}`}
                 </button>
               )}
             </section>
@@ -1051,6 +1221,7 @@ export const Trade = () => {
           </div>
         )}
 
+        <div className={styles.detailsGrid}>
         {/* Trade Info & Performance */}
         <div className={styles.tradeData}>
           <div className={styles.tradeInfo}>
@@ -1059,12 +1230,12 @@ export const Trade = () => {
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>Direction</span>
                 <span className={`${styles.metricValue} ${directionColor}`}>
-                  {formatDirectionLabel(trade.tradeDirection)}
+                  {directionLabel}
                 </span>
               </div>
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>Market Type</span>
-                <span className={styles.metricValue}>{trade.marketType || "—"}</span>
+                <span className={styles.metricValue}>{String(trade.marketType || "—").toUpperCase()}</span>
               </div>
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>Entry Price</span>
@@ -1094,7 +1265,7 @@ export const Trade = () => {
           </div>
 
           <div className={styles.tradePerformance}>
-            <h4>Performance</h4>
+            <h4>Risk &amp; Excursion</h4>
             <div className={styles.performanceGrid}>
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>Risk Amount</span>
@@ -1106,47 +1277,41 @@ export const Trade = () => {
               </div>
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>RR</span>
-                <span className={styles.metricValue}>1:{trade.rr || 0}</span>
-              </div>
-              <div className={styles.metricCard}>
-                <span className={styles.metricLabel}>
-                  MFE ({excursionMetrics?.unit || "points"})
-                </span>
                 <span className={styles.metricValue}>
-                  {Number.isFinite(excursionMetrics?.mfePips)
-                    ? excursionMetrics.mfePips.toFixed(1)
-                    : Number.isFinite(excursionMetrics?.mfePoints)
-                      ? excursionMetrics.mfePoints.toFixed(2)
-                      : "Unavailable"}
+                  {trade.rr !== "" &&
+                  trade.rr !== null &&
+                  trade.rr !== undefined &&
+                  Number.isFinite(Number(trade.rr)) &&
+                  Number(trade.rr) > 0
+                    ? `1:${Number(trade.rr).toLocaleString(undefined, { maximumFractionDigits: 2 })}R`
+                    : "—"}
                 </span>
               </div>
-              <div className={styles.metricCard}>
-                <span className={styles.metricLabel}>MFE R</span>
-                <span className={styles.metricValue}>
-                  {Number.isFinite(excursionRValues.mfeR)
-                    ? `${excursionRValues.mfeR.toFixed(2)}R`
-                    : "Unavailable"}
-                </span>
+              <div className={`${styles.metricCard} ${styles.excursionMetric}`}>
+                <span className={styles.metricLabel}>MFE</span>
+                <div className={styles.excursionValues}>
+                  <span className={styles.metricValue}>
+                    {formatExcursionValue(excursionMetrics?.mfePips, excursionMetrics?.mfePoints)}
+                  </span>
+                  <span className={styles.excursionR}>
+                    {Number.isFinite(excursionRValues.mfeR)
+                      ? `${excursionRValues.mfeR.toFixed(2)}R`
+                      : "—"}
+                  </span>
+                </div>
               </div>
-              <div className={styles.metricCard}>
-                <span className={styles.metricLabel}>
-                  MAE ({excursionMetrics?.unit || "points"})
-                </span>
-                <span className={styles.metricValue}>
-                  {Number.isFinite(excursionMetrics?.maePips)
-                    ? excursionMetrics.maePips.toFixed(1)
-                    : Number.isFinite(excursionMetrics?.maePoints)
-                      ? excursionMetrics.maePoints.toFixed(2)
-                      : "Unavailable"}
-                </span>
-              </div>
-              <div className={styles.metricCard}>
-                <span className={styles.metricLabel}>MAE R</span>
-                <span className={styles.metricValue}>
-                  {Number.isFinite(excursionRValues.maeR)
-                    ? `${excursionRValues.maeR.toFixed(2)}R`
-                    : "Unavailable"}
-                </span>
+              <div className={`${styles.metricCard} ${styles.excursionMetric}`}>
+                <span className={styles.metricLabel}>MAE</span>
+                <div className={styles.excursionValues}>
+                  <span className={styles.metricValue}>
+                    {formatExcursionValue(excursionMetrics?.maePips, excursionMetrics?.maePoints)}
+                  </span>
+                  <span className={styles.excursionR}>
+                    {Number.isFinite(excursionRValues.maeR)
+                      ? `${excursionRValues.maeR.toFixed(2)}R`
+                      : "—"}
+                  </span>
+                </div>
               </div>
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>PnL</span>
@@ -1195,14 +1360,14 @@ export const Trade = () => {
               <div className={styles.metricCard}>
                 <span className={styles.metricLabel}>Result</span>
                 <span className={`${styles.metricValue} ${resultToneClass || ""}`}>
-                  {isLiveTrade ? "- (live)" : trade.tradeResult || "—"}
+                  {isLiveTrade ? "Live" : resultLabel}
                 </span>
               </div>
             </div>
           </div>
 
           <div className={styles.tradeConfidence}>
-            <h4>Additional Info</h4>
+            <h4>Trade Quality</h4>
             <div className={styles.additionalInfoGrid}>
               <div className={`${styles.metricCard} ${styles.confidenceMetricCard}`}>
                 <span className={styles.metricLabel}>Trade Grade</span>
@@ -1384,7 +1549,7 @@ export const Trade = () => {
               <div className={styles.exitLiveState}>
                 <div className={styles.metricCard}>
                   <span className={styles.metricLabel}>Status</span>
-                  <span className={styles.metricValue}>Trade is live — add exit prices</span>
+                  <span className={styles.metricValue}>Live trade — add exit prices</span>
                 </div>
                 <div className={styles.exitActionRow}>
                   <button type="button" className={styles.exitActionButton} onClick={openSingleExitModal}>
@@ -1479,17 +1644,14 @@ export const Trade = () => {
                 </span>
               </div>
 
-              <div className={styles.strategyDescriptionCard}>
-                <div className={styles.strategyIcon}>📊</div>
-                <div className={styles.strategyInfo}>
-                  <span className={styles.metricLabel}>Notes</span>
-                  <p className={styles.strategyDescription}>
-                    {typeof trade.strategy === 'object' && trade.strategy.description
-                      ? trade.strategy.description
-                      : 'No strategy description added.'}
-                  </p>
+              {strategyDescription && (
+                <div className={styles.strategyDescriptionCard}>
+                  <div className={styles.strategyInfo}>
+                    <span className={styles.metricLabel}>Description</span>
+                    <p className={styles.strategyDescription}>{strategyDescription}</p>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>
@@ -1513,12 +1675,7 @@ export const Trade = () => {
 
           {!isAddingTags ? (
             Array.isArray(trade.tags) && trade.tags.length > 0 ? (
-              <div className={styles.tagsGrid}>
-                <div className={styles.metricCard}>
-                  <span className={styles.metricLabel}>Total Tags</span>
-                  <span className={styles.metricValue}>{trade.tags.length}</span>
-                </div>
-                <div className={styles.tagsListCard}>
+              <div className={styles.tagsListCard}>
                   {trade.tags.map((tag) => (
                     <span
                       key={tag._id}
@@ -1528,7 +1685,6 @@ export const Trade = () => {
                       {tag.name}
                     </span>
                   ))}
-                </div>
               </div>
             ) : (
               <div className={styles.metricCard}>
@@ -1574,7 +1730,7 @@ export const Trade = () => {
         </div>
 
         {/* Notes */}
-        <div className={styles.tradeDescription}>
+        <div className={styles.tradeDescription} id="trade-notes">
           <div className={styles.notesHeader}>
             <h4>Trade Notes</h4>
             {!isEditingNote ? (
@@ -1604,49 +1760,91 @@ export const Trade = () => {
                 {trade.tradeNotes ? (
                   <p>{trade.tradeNotes}</p>
                 ) : (
-                  <p style={{ fontSize: "0.85rem", opacity: 0.7 }}>
-                    No notes added
-                  </p>
+                  <p className={styles.emptyStateText}>No notes added</p>
                 )}
               </div>
             )}
           </div>
         </div>
+        <section className={styles.tradeCompliance} aria-labelledby="compliance-heading">
+          <div className={styles.complianceHeader}>
+            <div>
+              <span className={styles.metricLabel}>Discipline</span>
+              <h4 id="compliance-heading">Trading Rules</h4>
+            </div>
+            <button
+              type="button"
+              className={styles.metaActionButton}
+              onClick={reevaluateCompliance}
+              disabled={isReevaluating || complianceLoading}
+            >
+              {isReevaluating ? "Checking..." : "Re-evaluate"}
+            </button>
+          </div>
+          {complianceLoading ? (
+            <p className={styles.complianceEmpty}>Loading rule checks…</p>
+          ) : complianceError ? (
+            <p className={styles.complianceError}>{complianceError}</p>
+          ) : complianceEvaluations.length > 0 ? (
+            <div className={styles.complianceList}>
+              {complianceEvaluations.map((evaluation) => (
+                <div className={styles.complianceRow} key={evaluation._id}>
+                  <span
+                    className={`${styles.complianceStatus} ${
+                      evaluation.status === "pass"
+                        ? styles.compliancePass
+                        : evaluation.status === "violation"
+                          ? styles.complianceViolation
+                          : styles.complianceUnknown
+                    }`}
+                  >
+                    {String(evaluation.status || "unknown").split("_").join(" ")}
+                  </span>
+                  <span className={styles.complianceMessage}>
+                    {evaluation.message || "Rule check completed"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className={styles.complianceEmpty}>No rule checks are available for this trade.</p>
+          )}
+        </section>
+        </div>
 
         {/* Buttons */}
-        <div className={styles.tradeBtns}>
-          <button className={styles.deleteTrade} onClick={onDelete}>
-            Delete Trade
-          </button>
-          {trade.tradeStatus === "live" && (
-            <button
-              onClick={() => setCloseTrade(true)}
-              className={styles.closeTrade}
-            >
-              Close Trade
-            </button>
-          )}
-          {trade.tradeStatus === "missed" && (
-            <button
-              onClick={() => {
-                setTradeStatus("missed");
-                setCloseTrade(true);
-              }}
-              className={styles.closeTrade}
-            >
-              Enter Hypothetical Exit
-            </button>
-          )}
-        </div>
+        {(isLiveTrade || String(trade.tradeStatus).toLowerCase() === "missed") && (
+          <div className={styles.tradeBtns}>
+            {isLiveTrade && (
+              <button
+                onClick={() => setCloseTrade(true)}
+                className={styles.closeTrade}
+              >
+                Close Trade
+              </button>
+            )}
+            {String(trade.tradeStatus).toLowerCase() === "missed" && (
+              <button
+                onClick={() => {
+                  setTradeStatus("missed");
+                  setCloseTrade(true);
+                }}
+                className={styles.closeTrade}
+              >
+                Enter Hypothetical Exit
+              </button>
+            )}
+          </div>
+        )}
       </div>
       <ConfirmationModal
         isOpen={isDeleteModalOpen}
-        title="Delete This Trade?"
-        message="This action cannot be undone."
+        title={`Delete ${trade?.symbol || "this trade"}?`}
+        message="This trade will be permanently deleted. This action cannot be undone."
         confirmText="Delete Trade"
         cancelText="Cancel"
         onCancel={() => setIsDeleteModalOpen(false)}
-        onConfirm={() => confirmDeleteAccount(trade._id)}
+        onConfirm={() => confirmDeleteAccount(tradeId)}
       />
       <ConfirmationModal
         isOpen={Boolean(screenshotToDelete)}

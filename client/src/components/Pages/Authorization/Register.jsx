@@ -14,6 +14,8 @@ export const Register = () => {
     password: "",
   });
   const [isLoading, setIsLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const navigate = useNavigate();
   const confirmPasswordRef = useRef();
   const { storeTokenInLS } = useAuth();
@@ -84,8 +86,9 @@ export const Register = () => {
   return (
     <div className={styles.container}>
       <Seo page="register" />
-      <Link to="/" className={styles.brandLink} aria-label="Kyros Journal home">
-        <img src="/favicon2.ico" alt="Kyros Journal" className={styles.brandLogo} />
+      <Link to="/" className={`${styles.brandLink} ${styles.authBrand}`} aria-label="Kyros Journal home">
+        <img src="/favicon2.ico" alt="" className={styles.brandLogo} />
+        <span className={styles.authBrandName}>Kyros Journal</span>
       </Link>
 
       {/* Back Button */}
@@ -97,22 +100,18 @@ export const Register = () => {
       <div className={styles.cardWrapper}>
         <div className={styles.card}>
           <div className={styles.content}>
-            <div className={styles.eyebrow}>
-              Join traders who improve by eliminating bad trades.
-            </div>
             <div className={styles.title}>
-              <div className={styles.logo}>KJ</div>
               <div>
                 <h2 className={styles.h2}>Create Account</h2>
                 <div className={styles.subtitle}>
-                  Start building your trading edge by eliminating weak trades.
+                  Build a clearer picture of your trading.
                 </div>
               </div>
             </div>
 
             <form className={styles.form} onSubmit={handleSubmit}>
               <div className={styles.formGroup}>
-                <label className={styles.label}>Name</label>
+                <label className={styles.label} htmlFor="name">Name</label>
                 <input
                   className={styles.input}
                   type="text"
@@ -126,7 +125,7 @@ export const Register = () => {
               </div>
 
               <div className={styles.formGroup}>
-                <label className={styles.label}>Email</label>
+                <label className={styles.label} htmlFor="email">Email</label>
                 <input
                   className={styles.input}
                   type="email"
@@ -140,28 +139,51 @@ export const Register = () => {
               </div>
 
               <div className={styles.formGroup}>
-                <label className={styles.label}>Password</label>
-                <input
-                  className={styles.input}
-                  type="password"
-                  placeholder="Enter your password"
-                  name="password"
-                  id="password"
-                  value={user.password}
-                  onChange={handleChange}
-                  required
-                />
+                <label className={styles.label} htmlFor="password">Password</label>
+                <div className={styles.registerPasswordField}>
+                  <input
+                    className={`${styles.input} ${styles.registerPasswordInput}`}
+                    type={showPassword ? "text" : "password"}
+                    placeholder="Enter your password"
+                    name="password"
+                    id="password"
+                    value={user.password}
+                    onChange={handleChange}
+                    required
+                  />
+                  <button
+                    className={styles.registerPasswordToggle}
+                    type="button"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((visible) => !visible)}
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
               </div>
 
               <div className={styles.formGroup}>
-                <label className={styles.label}>Confirm Password</label>
-                <input
-                  className={styles.input}
-                  type="password"
-                  placeholder="Confirm your password"
-                  ref={confirmPasswordRef}
-                  required
-                />
+                <label className={styles.label} htmlFor="confirm-password">Confirm Password</label>
+                <div className={styles.registerPasswordField}>
+                  <input
+                    className={`${styles.input} ${styles.registerPasswordInput}`}
+                    type={showConfirmPassword ? "text" : "password"}
+                    placeholder="Confirm your password"
+                    id="confirm-password"
+                    ref={confirmPasswordRef}
+                    required
+                  />
+                  <button
+                    className={styles.registerPasswordToggle}
+                    type="button"
+                    aria-label={showConfirmPassword ? "Hide confirmation password" : "Show confirmation password"}
+                    aria-pressed={showConfirmPassword}
+                    onClick={() => setShowConfirmPassword((visible) => !visible)}
+                  >
+                    {showConfirmPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
               </div>
 
               <button 

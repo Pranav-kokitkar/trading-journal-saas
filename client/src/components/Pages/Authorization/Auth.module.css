@@ -25,10 +25,55 @@
 }
 
 .brandLogo {
-  width: 42px;
-  height: 42px;
+  width: 46px;
+  height: 46px;
   display: block;
   object-fit: contain;
+}
+
+.authBrand {
+  gap: var(--space-3);
+}
+
+.authBrandName {
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  line-height: 1.1;
+}
+
+.registerPasswordField {
+  position: relative;
+}
+
+.registerPasswordInput {
+  padding-right: 4.25rem;
+}
+
+.registerPasswordToggle {
+  position: absolute;
+  top: 50%;
+  right: 0.25rem;
+  width: auto;
+  height: auto;
+  padding: 0.4rem 0.5rem;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--text-accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.registerPasswordToggle:hover {
+  background: transparent;
+  color: var(--accent-bright);
+}
+
+.registerPasswordToggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* ===== Back Button ===== */
@@ -88,13 +133,6 @@
 /* ===== Content ===== */
 .content {
   width: 100%;
-}
-
-.eyebrow {
-  margin-bottom: 0.9rem;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  opacity: 0.82;
 }
 
 /* ===== Title Section ===== */
@@ -305,6 +343,10 @@
   .brandLogo {
     width: 38px;
     height: 38px;
+  }
+
+  .authBrandName {
+    font-size: var(--text-base);
   }
 
   .backButton {

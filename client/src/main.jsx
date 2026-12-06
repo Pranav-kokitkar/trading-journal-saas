@@ -11,6 +11,8 @@ import { UserProvider } from "./context/UserContext.jsx";
 import { AccountProvider } from "./context/AccountContext.jsx";
 import { Toaster } from "react-hot-toast";
 import { toastConfig } from "./utils/toastConfig.js";
+import toastStyles from "./components/Toast/Toast.module.css";
+import { Toast } from "./components/Toast/Toast.jsx";
 
 createRoot(document.getElementById("root")).render(
   <StrictMode>
@@ -23,9 +25,18 @@ createRoot(document.getElementById("root")).render(
               <Toaster
                 position={toastConfig.position}
                 reverseOrder={false}
-                gutter={8}
-                toastOptions={toastConfig}
-              />
+                gutter={toastConfig.gutter}
+                toastOptions={toastConfig.toastOptions}
+                containerClassName={toastStyles.toaster}
+              >
+                {(t) => (
+                  <Toast
+                    message={t.message}
+                    type={t.type}
+                    toastId={t.id}
+                  />
+                )}
+              </Toaster>
             </PerformanceProvider>
           </TradeProvider>
         </AccountProvider>

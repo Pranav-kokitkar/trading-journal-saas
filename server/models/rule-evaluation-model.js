@@ -7,7 +7,7 @@ const ruleEvaluationSchema = new mongoose.Schema(
     tradeId: { type: mongoose.Schema.Types.ObjectId, ref: "Trade", required: true },
     ruleId: { type: mongoose.Schema.Types.ObjectId, ref: "TradingRule", required: true },
     revision: { type: String, required: true },
-    status: { type: String, enum: ["pass", "violation", "not_evaluable"], required: true },
+    status: { type: String, enum: ["pass", "violation", "not_evaluable", "pending"], required: true },
     ruleSnapshot: { type: mongoose.Schema.Types.Mixed, required: true },
     actual: { type: mongoose.Schema.Types.Mixed, default: null },
     expected: { type: mongoose.Schema.Types.Mixed, default: null },

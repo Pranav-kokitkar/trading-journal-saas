@@ -125,7 +125,7 @@ export const NoteModal = ({ note, onClose, onDelete, onUpdate }) => {
       </div>
       <ConfirmationModal
         isOpen={isDeleteModalOpen}
-        title="Delete Note?"
+        title={`Delete "${note?.title || "this note"}"?`}
         message="This note will be permanently deleted. This action cannot be undone."
         confirmText="Delete"
         cancelText="Cancel"

@@ -7,6 +7,17 @@
 .summary div { display: grid; gap: var(--space-2); }
 .summary strong { color: var(--text-primary); font-size: 1.5rem; }
 .summary span, .rule span { color: var(--text-muted); font-size: var(--text-sm); }
+.impactCard { display: grid; gap: var(--space-4); padding: var(--space-5); border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); background: var(--surface-card); box-shadow: var(--shadow-card); }
+.impactHeader h2 { margin: 0; color: var(--text-primary); font-size: var(--text-lg); }
+.impactColumns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.impactColumn { padding: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-panel); }
+.impactColumn h3 { margin: 0 0 var(--space-3); color: var(--text-primary); font-size: var(--text-sm); }
+.impactMetrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.impactMetrics div { display: grid; gap: 2px; }
+.impactMetrics span { color: var(--text-muted); font-size: var(--text-xs); }
+.impactMetrics strong { color: var(--text-primary); font-size: var(--text-base); font-variant-numeric: tabular-nums; }
+.profit { color: var(--color-profit) !important; }
+.loss { color: var(--color-loss) !important; }
 .grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: var(--space-4); align-items: start; }
 .leftColumn { display: grid; gap: var(--space-4); min-width: 0; }
 .card { display: grid; gap: var(--space-4); }
@@ -17,6 +28,22 @@
 .card input, .card textarea, .card select { width: 100%; box-sizing: border-box; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--surface-card-strong); color: var(--text-primary); padding: .65rem .75rem; font: inherit; }
 .card textarea { min-height: 70px; resize: vertical; }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.typeFields { display: grid; gap: var(--space-3); }
+.customCondition { grid-template-columns: 1fr 1fr 1.2fr; }
+.ruleHint { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--accent-subtle); color: var(--text-secondary); font-size: var(--text-sm); }
+.dayPicker { display: grid; gap: var(--space-2); color: var(--text-secondary); font-size: var(--text-sm); }
+.dayPills { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.dayPills button { min-width: 2.7rem; height: 2rem; padding: 0 var(--space-2); border: 1px solid var(--border-default); border-radius: var(--radius-pill); background: var(--surface-card-strong); color: var(--text-secondary); }
+.dayPills .dayActive { border-color: var(--border-accent); background: var(--accent-subtle); color: var(--accent-bright); }
+.scopePicker { display: grid; gap: var(--space-2); color: var(--text-secondary); font-size: var(--text-sm); }
+.scopeHint { color: var(--text-muted); font-size: var(--text-xs); }
+.scopeChips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.scopeChip { min-height: 2.25rem; padding: .45rem .8rem; border: 1px solid var(--border, var(--border-default)); border-radius: var(--radius-pill); background: var(--surface-card); color: var(--text-primary); cursor: pointer; font: inherit; }
+.scopeChip:hover, .scopeChip:focus-visible { border-color: var(--accent, var(--accent-primary)); }
+.scopeChip:focus-visible { outline: 2px solid var(--accent, var(--accent-primary)); outline-offset: 2px; }
+.scopeChipActive { border-color: var(--accent, var(--accent-primary)); background: var(--accent, var(--accent-primary)); color: #fff; }
+.strategySearch { max-width: 100%; }
+.noStrategies { color: var(--text-muted); font-size: var(--text-sm); }
 .check { display: flex !important; grid-template-columns: auto 1fr; align-items: center; }
 .check input { width: auto; }
 .actions, .ruleActions, .filters, .listHeader { display: flex; gap: var(--space-2); align-items: center; }
@@ -28,9 +55,11 @@
 .rules { display: grid; gap: var(--space-3); }
 .rulesScroll { max-height: 430px; overflow-y: auto; padding-right: var(--space-2); overscroll-behavior: contain; }
 .rule { display: flex; justify-content: space-between; gap: var(--space-3); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: var(--space-3); }
+.rule > .badge { align-self: flex-start; }
 .rule > div:first-child { display: grid; gap: 4px; }
 .rule strong { color: var(--text-primary); }
 .rule p { margin: 4px 0 0; font-size: var(--text-sm); }
+.rule .ruleImpact { color: var(--text-secondary); font-size: var(--text-xs); }
 .ruleActions { align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; }
 .ruleActions .danger { color: var(--color-loss); }
 .ruleActions .enableButton,
@@ -60,4 +89,4 @@
 @media (max-width: 1100px) { .grid { grid-template-columns: 1fr; } }
 @media (max-width: 1100px) { .createRuleCard { position: static; } }
 @media (max-width: 900px) { .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .summary { grid-template-columns: 1fr 1fr; } .row { grid-template-columns: 1fr; } .rule { flex-direction: column; } .ruleActions { justify-content: flex-start; } .filters input, .filters select { flex: 1 1 100%; width: 100%; } .pagination { flex-wrap: wrap; } }
+@media (max-width: 600px) { .summary { grid-template-columns: 1fr 1fr; } .row, .customCondition, .impactColumns { grid-template-columns: 1fr; } .rule { flex-direction: column; } .ruleActions { justify-content: flex-start; } .filters input, .filters select { flex: 1 1 100%; width: 100%; } .pagination { flex-wrap: wrap; } }

@@ -9,6 +9,7 @@ import { CreateAccModal } from "../../modals/CreateAccModal/CreateAccModal";
 import { exportTrades } from "../../../services/exportService";
 import { ConfirmationModal } from "../../modals/ConfirmationModal/ConfirmationModal";
 import { ImportTrades } from "./ImportTrades";
+import { toastHelper } from "../../../utils/toastHelper";
 
 export const MyAccount = () => {
   const { getUser } = useContext(UserContext);
@@ -53,13 +54,13 @@ export const MyAccount = () => {
   const handleExport = async (format) => {
     try {
       if (!accountDetails?._id) {
-        alert("Please select an active account first.");
+        toastHelper.warning("Please select an active account first.");
         return;
       }
 
       await exportTrades(format, accountDetails._id);
     } catch (error) {
-      alert("Failed to export trades");
+      toastHelper.error(error.message || "Failed to export trades");
     }
   };
 

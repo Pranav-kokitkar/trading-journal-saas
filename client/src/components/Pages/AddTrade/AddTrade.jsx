@@ -4,7 +4,7 @@ import { TradeStatus } from "./TradeStatus";
 import { AddPrice } from "./AddPrice";
 import { TradeInfo } from "./TradeInfo";
 import { TradeCalculator } from "./TradeCalculator";
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { calculateTradeValues } from "../../../utils/tradeUtils";
 import { useAuth } from "../../../store/Auth";
 import { useTrades } from "../../../store/TradeContext";
@@ -12,6 +12,7 @@ import { toastHelper } from "../../../utils/toastHelper";
 import { AccountContext } from "../../../context/AccountContext";
 import { calculateBalanceAfterTrade } from "../../../utils/tradeBalance";
 import { findInstrumentBySymbol } from "../../../utils/instrumentSymbols";
+import { API_BASE_URL } from "../../../config/api";
 
 const createInitialTrade = () => ({
   id: "",
@@ -48,6 +49,7 @@ const createInitialTrade = () => ({
   tradeConfidence: "",
   tags: [],
   strategy: "",
+  ruleSelfChecks: {},
 });
 
 export const AddTrade = () => {
@@ -58,6 +60,37 @@ export const AddTrade = () => {
   const [trade, setTrade] = useState(createInitialTrade);
   const [screenshots, setScreenshots] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [manualRules, setManualRules] = useState([]);
+  const accountId = accountDetails?._id;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setManualRules([]);
+    setTrade((prev) => ({ ...prev, ruleSelfChecks: {} }));
+
+    if (!accountId || !authorizationToken) return () => controller.abort();
+
+    const query = new URLSearchParams({ accountId, enabled: "true", limit: "50" });
+    const loadManualRules = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/compliance/rules?${query}`, {
+          headers: { Authorization: authorizationToken },
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "Unable to load manual trading rules");
+        const rules = Array.isArray(data) ? data : (data.rules || []);
+        setManualRules(rules.filter((rule) => rule.enabled && rule.evaluationMode === "manual"));
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          toastHelper.error(error.message || "Unable to load manual trading rules");
+        }
+      }
+    };
+
+    loadManualRules();
+    return () => controller.abort();
+  }, [accountId, authorizationToken]);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -111,12 +144,12 @@ export const AddTrade = () => {
 
     const accountId = accountDetails?._id;
     if (!accountId) {
-      alert("Please select an account before adding a trade.");
+      toastHelper.warning("Please select an account before adding a trade.");
       return;
     }
 
     if (!authorizationToken || !authorizationToken.startsWith("Bearer ")) {
-      alert("You are not authenticated. Please log in.");
+      toastHelper.error("You are not authenticated. Please log in.");
       return;
     }
 
@@ -125,7 +158,7 @@ export const AddTrade = () => {
       : 0;
 
     if (trade.tradeStatus === "exited" && totalVolume !== 100) {
-      alert("Total exit volume must equal 100%");
+      toastHelper.warning("Total exit volume must equal 100%");
       return;
     }
 
@@ -135,7 +168,7 @@ export const AddTrade = () => {
     const entryDate = new Date(entrySource);
     const now = new Date();
     if (entryDate.getTime() > now.getTime()) {
-      alert("Entry time cannot be in the future.");
+      toastHelper.warning("Entry time cannot be in the future.");
       return;
     }
 
@@ -175,7 +208,7 @@ export const AddTrade = () => {
     );
 
     if (invalidExitTime) {
-      alert("Exit time cannot be earlier than entry time.");
+      toastHelper.warning("Exit time cannot be earlier than entry time.");
       return;
     }
 
@@ -287,6 +320,12 @@ export const AddTrade = () => {
       tradeGrade: (trade.tradeGrade || "").toString().trim().toUpperCase(),
       tradeConfidence: normalizedConfidence,
       confidence: normalizedConfidence,
+      ruleSelfChecks: Object.fromEntries(
+        manualRules.map((rule) => [
+          rule._id,
+          trade.ruleSelfChecks?.[rule._id] || "pending",
+        ]),
+      ),
     };
 
     if (
@@ -309,7 +348,7 @@ export const AddTrade = () => {
       !normalizedTrade.symbol ||
       !normalizedTrade.tradeDirection
     ) {
-      alert("Please fill market type, symbol and trade direction.");
+      toastHelper.warning("Please fill market type, symbol and trade direction.");
       return;
     }
 
@@ -319,7 +358,7 @@ export const AddTrade = () => {
       normalizedTrade.stoplossPrice === 0 ||
       Number.isNaN(normalizedTrade.stoplossPrice)
     ) {
-      alert("Entry price and stoploss price must be valid numbers.");
+      toastHelper.warning("Entry price and stoploss price must be valid numbers.");
       return;
     }
 
@@ -356,6 +395,49 @@ export const AddTrade = () => {
             <div className={styles.summarySection}>
               <TradeCalculator trade={trade} setTrade={setTrade} />
             </div>
+            {manualRules.length > 0 && (
+              <section className={`${styles.card} ${styles.ruleChecklist}`} aria-labelledby="rule-checklist-heading">
+                <h3 id="rule-checklist-heading" className={styles.sectionHeader}>Rule Checklist</h3>
+                <p className={styles.ruleChecklistIntro}>Mark how you followed each manual self-check rule for this trade.</p>
+                <div className={styles.ruleChecklistList}>
+                  {manualRules.map((rule) => {
+                    const status = trade.ruleSelfChecks?.[rule._id];
+                    return (
+                      <div className={styles.ruleChecklistItem} key={rule._id}>
+                        <div className={styles.ruleChecklistCopy}>
+                          <strong>{rule.name}</strong>
+                          {rule.description && <span>{rule.description}</span>}
+                        </div>
+                        <div className={styles.ruleChecklistChoices}>
+                          <button
+                            type="button"
+                            className={status === "passed" ? styles.followedActive : ""}
+                            aria-pressed={status === "passed"}
+                            onClick={() => setTrade((prev) => ({
+                              ...prev,
+                              ruleSelfChecks: { ...prev.ruleSelfChecks, [rule._id]: "passed" },
+                            }))}
+                          >
+                            Followed
+                          </button>
+                          <button
+                            type="button"
+                            className={status === "violated" ? styles.brokenActive : ""}
+                            aria-pressed={status === "violated"}
+                            onClick={() => setTrade((prev) => ({
+                              ...prev,
+                              ruleSelfChecks: { ...prev.ruleSelfChecks, [rule._id]: "violated" },
+                            }))}
+                          >
+                            Broken
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
             <TradeInfo
               trade={trade}
               handleChange={handleChange}

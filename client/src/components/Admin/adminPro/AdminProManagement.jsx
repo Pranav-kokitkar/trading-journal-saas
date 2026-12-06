@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 import { useAuth } from "../../../store/Auth";
 import { API_BASE_URL } from "../../../config/api";
 import styles from "./AdminProManagement.module.css";
+import { ConfirmationModal } from "../../modals/ConfirmationModal/ConfirmationModal";
 
 const reasonLabels = {
   founder_owner: "Founder/Owner",
@@ -33,6 +34,7 @@ export const AdminProManagement = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [userToRevoke, setUserToRevoke] = useState(null);
   const [form, setForm] = useState(emptyForm);
 
   const loadData = useCallback(async (query = search) => {
@@ -79,7 +81,6 @@ export const AdminProManagement = () => {
   };
 
   const revokeAccess = async (userId) => {
-    if (!window.confirm("Revoke complimentary Pro access for this user?")) return;
     try {
       const response = await fetch(`${API_BASE_URL}/admin/pro-management/${userId}`, {
         method: "DELETE",
@@ -87,6 +88,7 @@ export const AdminProManagement = () => {
       });
       await readResponse(response);
       toast.success("Complimentary Pro access revoked");
+      setUserToRevoke(null);
       await loadData();
     } catch (error) {
       toast.error(error.message);
@@ -117,7 +119,7 @@ export const AdminProManagement = () => {
         <div className={styles.tableWrap}>
           <table><thead><tr><th>User</th><th>Pro Status</th><th>Access Source</th><th>Grant Expiration</th><th>Action</th></tr></thead>
             <tbody>{loading ? <tr><td colSpan="5" className={styles.empty}>Loading users...</td></tr> : data.users.length === 0 ? <tr><td colSpan="5" className={styles.empty}>No users found.</td></tr> : data.users.map((user) => (
-              <tr key={user._id}><td><strong>{user.email}</strong><small>{user.name}</small></td><td><span className={`${styles.badge} ${user.isPro ? styles.active : styles.inactive}`}>{user.isPro ? "Active" : "Free"}</span></td><td>{user.accessSource}</td><td>{user.grantExpiration ? new Date(user.grantExpiration).toLocaleDateString() : user.grantDuration === "lifetime" ? "Lifetime" : "-"}</td><td>{user.grantId ? <button className={styles.dangerButton} onClick={() => revokeAccess(user._id)}>Revoke</button> : <button className={styles.linkButton} onClick={() => { setForm({ ...emptyForm, email: user.email }); setDialogOpen(true); }}>Grant</button>}</td></tr>
+              <tr key={user._id}><td><strong>{user.email}</strong><small>{user.name}</small></td><td><span className={`${styles.badge} ${user.isPro ? styles.active : styles.inactive}`}>{user.isPro ? "Active" : "Free"}</span></td><td>{user.accessSource}</td><td>{user.grantExpiration ? new Date(user.grantExpiration).toLocaleDateString() : user.grantDuration === "lifetime" ? "Lifetime" : "-"}</td><td>{user.grantId ? <button className={styles.dangerButton} onClick={() => setUserToRevoke(user)}>Revoke</button> : <button className={styles.linkButton} onClick={() => { setForm({ ...emptyForm, email: user.email }); setDialogOpen(true); }}>Grant</button>}</td></tr>
             ))}</tbody>
           </table>
         </div>
@@ -138,6 +140,15 @@ export const AdminProManagement = () => {
         <label>Internal note (optional)<textarea name="note" value={form.note} onChange={updateForm} maxLength="500" /></label>
         <div className={styles.dialogActions}><button type="button" className={styles.secondaryButton} onClick={() => setDialogOpen(false)}>Cancel</button><button type="submit" className={styles.primaryButton} disabled={saving}>{saving ? "Granting..." : "Grant Access"}</button></div>
       </form></div>}
+      <ConfirmationModal
+        isOpen={Boolean(userToRevoke)}
+        title={`Revoke Pro access for "${userToRevoke?.email || "this user"}"?`}
+        message="This user's complimentary Pro access will be revoked."
+        confirmText="Revoke Access"
+        cancelText="Cancel"
+        onCancel={() => setUserToRevoke(null)}
+        onConfirm={() => revokeAccess(userToRevoke._id)}
+      />
     </section>
   );
 };

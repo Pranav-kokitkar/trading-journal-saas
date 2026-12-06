@@ -119,35 +119,60 @@ export const TradeChart = ({ trade }: TradeChartProps) => {
         ? width
         : Math.min(width, visibleEndCoordinate + 12);
 
+    const guideLabels: Array<{ y: number; color: string; text: string }> = [];
     const drawGuide = (price: number | null, color: string, title: string) => {
       if (price == null) return;
       const y = series.priceToCoordinate(price);
       if (y == null) return;
 
-      context.save();
       context.setLineDash([6, 6]);
       context.strokeStyle = color;
-      context.globalAlpha = 0.9;
       context.lineWidth = 1;
       context.beginPath();
       context.moveTo(entryCoordinate, y);
       context.lineTo(lineEndCoordinate, y);
       context.stroke();
       context.setLineDash([]);
-      context.fillStyle = color;
-      context.font = "600 11px Inter, ui-sans-serif, system-ui, sans-serif";
-      context.fillText(
-        `${title} ${formatPrice(price)}`,
-        entryCoordinate + 10,
-        y - 6,
-      );
-      context.restore();
+      guideLabels.push({
+        y,
+        color,
+        text: `${title} ${formatPrice(price)}`,
+      });
     };
 
     drawGuide(overlay.entryPrice, "#7dd3fc", "Entry");
     drawGuide(overlay.stopLossPrice, "#f87171", "Stop");
     drawGuide(overlay.takeProfitPrice, "#4ade80", "TP");
     drawGuide(overlay.exitPrice, "#f5f7fb", "Exit");
+
+    context.font = "600 11px Inter, ui-sans-serif, system-ui, sans-serif";
+    guideLabels.sort((a, b) => a.y - b.y);
+    guideLabels.forEach((label, index) => {
+      label.y = Math.max(12, label.y);
+      if (index > 0) {
+        label.y = Math.max(label.y, guideLabels[index - 1].y + 15);
+      }
+    });
+    const overflow = guideLabels.length
+      ? guideLabels[guideLabels.length - 1].y - (height - 8)
+      : 0;
+    if (overflow > 0) {
+      guideLabels.forEach((label) => {
+        label.y -= overflow;
+      });
+    }
+
+    guideLabels.forEach((label) => {
+      const textWidth = context.measureText(label.text).width;
+      const x = Math.min(
+        Math.max(entryCoordinate + 10, 8),
+        Math.max(8, width - textWidth - 16),
+      );
+      context.fillStyle = "rgba(10, 15, 24, 0.88)";
+      context.fillRect(x - 4, label.y - 12, textWidth + 8, 16);
+      context.fillStyle = label.color;
+      context.fillText(label.text, x, label.y);
+    });
 
     if (drawFrameRef.current != null) {
       cancelAnimationFrame(drawFrameRef.current);
@@ -285,7 +310,7 @@ export const TradeChart = ({ trade }: TradeChartProps) => {
         color: line.color,
         lineWidth: line.lineWidth,
         lineStyle: LineStyle.Dashed,
-        axisLabelVisible: true,
+        axisLabelVisible: false,
         title: line.title,
       });
     });

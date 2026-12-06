@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import styles from "./Auth.module.css";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../../../store/Auth";
-import toast from "react-hot-toast";
+import { toastHelper } from "../../../utils/toastHelper";
 import { SkeletonInput } from "../../ui/skeleton/Skeleton";
 import { API_BASE_URL } from "../../../config/api";
 import { Seo } from "../../Seo";
@@ -50,20 +50,20 @@ export const Login = () => {
       if (response.ok) {
         storeTokenInLS(res_data.token);
         navigate("/app/dashboard");
-        toast.success("Login successful");
+        toastHelper.success("Login successful");
         setUser({
           name: "",
           email: "",
           password: "",
         });
       } else {
-        toast.error(
+        toastHelper.error(
           res_data.extraDetails ? res_data.extraDetails : res_data.message
         );
       }
     } catch (error) {
       console.log("error while login", error);
-      toast.error("An error occurred during login. Please try again.");
+      toastHelper.error("An error occurred during login. Please try again.");
     } finally {
       setIsLoading(false);
     }
@@ -76,8 +76,9 @@ export const Login = () => {
   return (
     <div className={styles.container}>
       <Seo page="login" />
-      <Link to="/" className={styles.brandLink} aria-label="Kyros Journal home">
-        <img src="/favicon2.ico" alt="Kyros Journal" className={styles.brandLogo} />
+      <Link to="/" className={`${styles.brandLink} ${styles.authBrand}`} aria-label="Kyros Journal home">
+        <img src="/favicon2.ico" alt="" className={styles.brandLogo} />
+        <span className={styles.authBrandName}>Kyros Journal</span>
       </Link>
 
       {/* Back Button */}
@@ -89,11 +90,7 @@ export const Login = () => {
       <div className={styles.cardWrapper}>
         <div className={styles.card}>
           <div className={styles.content}>
-            <div className={styles.eyebrow}>
-              Welcome back — let’s refine your edge.
-            </div>
             <div className={styles.title}>
-              <div className={styles.logo}>KJ</div>
               <div>
                 <h2 className={styles.h2}>Welcome Back</h2>
                 <div className={styles.subtitle}>

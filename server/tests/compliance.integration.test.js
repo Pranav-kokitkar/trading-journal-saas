@@ -5,14 +5,139 @@ const TradingRule = require("../models/trading-rule-model");
 const RuleEvaluation = require("../models/rule-evaluation-model");
 const Trade = require("../models/trade-model");
 const Account = require("../models/account-model");
-const { getSummary, getTradeCompliance } = require("../controllers/compliance-controller");
-const { evaluateTradeCompliance } = require("../services/compliance-service");
+const { deleteRule, getSummary, getTradeCompliance } = require("../controllers/compliance-controller");
+const { evaluateTradeCompliance, evaluateTradeRules } = require("../services/compliance-service");
 
 const mongoUri = process.env.COMPLIANCE_TEST_MONGO_URI || process.env.MONGODB_URI || process.env.MONGO_URI;
 const canRun = Boolean(mongoUri);
 const userId = new mongoose.Types.ObjectId();
 const accountId = new mongoose.Types.ObjectId();
 const otherAccountId = new mongoose.Types.ObjectId();
+
+test("supported rule types are accepted only for their categories", () => {
+  const supportedByCategory = {
+    risk_management: [
+      "max_risk_percent",
+      "max_risk_amount",
+      "max_daily_loss",
+      "max_trades_per_day",
+      "required_stop_loss",
+      "min_rr",
+      "max_consecutive_losses",
+      "no_martingale_sizing",
+      "custom_condition",
+    ],
+    strategy_execution: [
+      "allowed_directions",
+      "allowed_sessions",
+      "allowed_time_window",
+      "allowed_symbols",
+      "custom_condition",
+    ],
+    custom_condition: ["custom_condition"],
+  };
+  for (const [category, ruleTypes] of Object.entries(supportedByCategory)) {
+    for (const ruleType of ruleTypes) {
+      assert.equal(TradingRule.validateCategory(category, ruleType), null, `${category}: ${ruleType}`);
+    }
+  }
+  assert.equal(TradingRule.validateCategory("risk_management", "allowed_symbols"), "Unsupported rule type for category");
+  assert.equal(TradingRule.validateCategory("strategy_execution", "max_risk_percent"), "Unsupported rule type for category");
+});
+
+test("deleting a rule cleans up evaluations and resets summary violations", { skip: !canRun }, async (t) => {
+  await mongoose.connect(mongoUri);
+  const testUserId = new mongoose.Types.ObjectId();
+  const testAccountId = new mongoose.Types.ObjectId();
+  const orphanRuleId = new mongoose.Types.ObjectId();
+  t.after(async () => {
+    await Promise.all([
+      TradingRule.deleteMany({ userId: testUserId }),
+      Trade.deleteMany({ userId: testUserId }),
+      RuleEvaluation.deleteMany({ userId: testUserId }),
+      Account.deleteMany({ userId: testUserId }),
+    ]);
+    await mongoose.disconnect();
+  });
+
+  await Account.create({
+    _id: testAccountId,
+    userId: testUserId,
+    name: "Rule deletion test account",
+    initialCapital: 1000,
+  });
+  const rule = await TradingRule.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    name: "Rule to delete",
+    category: "risk_management",
+    ruleType: "max_risk_percent",
+    config: { maxPercent: 1 },
+  });
+  const trade = await Trade.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    marketType: "crypto",
+    symbol: "TEST",
+    tradeDirection: "long",
+    entryPrice: 100,
+    stoplossPrice: 99,
+    riskPercent: 2,
+    riskAmount: 20,
+    dateTime: new Date(),
+    entryTime: new Date(),
+    tradeStatus: "live",
+  });
+  const evaluations = await evaluateTradeCompliance({ userId: testUserId, tradeId: trade._id });
+  assert.equal(evaluations[0].status, "violation");
+  await RuleEvaluation.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    tradeId: trade._id,
+    ruleId: orphanRuleId,
+    revision: "legacy-orphan",
+    status: "violation",
+    ruleSnapshot: {},
+    message: "Legacy orphaned evaluation",
+  });
+
+  const createResponse = () => ({
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  });
+  const before = createResponse();
+  await getSummary(
+    { userID: testUserId.toString(), query: { accountId: testAccountId.toString() } },
+    before,
+  );
+  assert.equal(before.body.activeViolations, 1);
+  assert.equal(before.body.violations.length, 1);
+
+  const deleted = createResponse();
+  await deleteRule(
+    { userID: testUserId.toString(), params: { id: rule._id.toString() } },
+    deleted,
+  );
+  assert.equal(deleted.statusCode, 200);
+  assert.equal(await RuleEvaluation.countDocuments({ ruleId: { $in: [rule._id, orphanRuleId] } }), 0);
+
+  const after = createResponse();
+  await getSummary(
+    { userID: testUserId.toString(), query: { accountId: testAccountId.toString() } },
+    after,
+  );
+  assert.equal(after.body.activeViolations, 0);
+  assert.equal(after.body.counts.violation, 0);
+  assert.deepEqual(after.body.violations, []);
+});
 
 test("maximum risk evaluation persists violations, passes, missing data, isolation, and idempotency", { skip: !canRun }, async (t) => {
   await mongoose.connect(mongoUri);
@@ -165,4 +290,210 @@ test("all other implemented rule types produce violations when their conditions 
     const evaluation = evaluations.find((item) => String(item.ruleId) === String(rule._id));
     assert.equal(evaluation.status, "violation", rule.ruleType);
   }
+});
+
+test("time windows, consecutive losses, custom conditions, missing entry time, and P&L impact are evaluated", { skip: !canRun }, async (t) => {
+  await mongoose.connect(mongoUri);
+  const testUserId = new mongoose.Types.ObjectId();
+  const testAccountId = new mongoose.Types.ObjectId();
+  const performanceAccountId = new mongoose.Types.ObjectId();
+  const rules = await TradingRule.insertMany([
+    {
+      userId: testUserId,
+      accountId: testAccountId,
+      name: "Allowed trading hours",
+      category: "strategy_execution",
+      ruleType: "allowed_time_window",
+      config: { startTime: "09:00", endTime: "11:00", timezone: "UTC", daysOfWeek: [2] },
+    },
+    {
+      userId: testUserId,
+      accountId: testAccountId,
+      name: "Loss cooldown",
+      category: "risk_management",
+      ruleType: "max_consecutive_losses",
+      config: { maxLosses: 1 },
+    },
+    {
+      userId: testUserId,
+      accountId: testAccountId,
+      name: "Custom risk condition",
+      category: "risk_management",
+      ruleType: "custom_condition",
+      config: { field: "riskPercent", operator: ">=", value: 1 },
+    },
+    {
+      userId: testUserId,
+      accountId: testAccountId,
+      name: "Manual risk check",
+      category: "risk_management",
+      ruleType: "max_risk_amount",
+      config: { maxAmount: 5 },
+      evaluationMode: "manual",
+    },
+    {
+      userId: testUserId,
+      accountId: performanceAccountId,
+      name: "Performance max risk",
+      category: "risk_management",
+      ruleType: "max_risk_percent",
+      config: { maxPercent: 1 },
+    },
+  ]);
+  await Account.create([
+    { _id: testAccountId, userId: testUserId, name: "Rule logic account", initialCapital: 1000 },
+    { _id: performanceAccountId, userId: testUserId, name: "P&L account", initialCapital: 1000 },
+  ]);
+
+  t.after(async () => {
+    await Promise.all([
+      TradingRule.deleteMany({ userId: testUserId }),
+      Trade.deleteMany({ userId: testUserId }),
+      RuleEvaluation.deleteMany({ userId: testUserId }),
+      Account.deleteMany({ userId: testUserId }),
+    ]);
+    await mongoose.disconnect();
+  });
+
+  const losingTrade = await Trade.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    marketType: "crypto",
+    symbol: "TEST",
+    tradeDirection: "long",
+    entryPrice: 100,
+    stoplossPrice: 99,
+    riskPercent: 0.5,
+    riskAmount: 5,
+    pnl: -10,
+    tradeResult: "loss",
+    tradeStatus: "exited",
+    dateTime: new Date("2024-01-02T08:00:00Z"),
+    entryTime: new Date("2024-01-02T08:00:00Z"),
+    exitTime: new Date("2024-01-02T09:00:00Z"),
+  });
+  const entryTrade = await Trade.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    marketType: "crypto",
+    symbol: "TEST",
+    tradeDirection: "long",
+    entryPrice: 100,
+    stoplossPrice: 99,
+    riskPercent: 2,
+    riskAmount: 10,
+    tradeStatus: "live",
+    ruleSelfChecks: { [String(rules[3]._id)]: "violated" },
+    dateTime: new Date("2024-01-02T10:00:00Z"),
+    entryTime: new Date("2024-01-02T10:00:00Z"),
+  });
+  const entryEvaluations = await evaluateTradeRules(entryTrade, testUserId, testAccountId);
+  assert.equal(rules[3].evaluationMode, "auto");
+  const byType = new Map(rules.map((rule) => [
+    rule.ruleType,
+    entryEvaluations.find((evaluation) => String(evaluation.ruleId) === String(rule._id)),
+  ]));
+  assert.equal(byType.get("allowed_time_window").status, "pass");
+  assert.equal(byType.get("max_consecutive_losses").status, "violation");
+  assert.equal(byType.get("custom_condition").status, "pass");
+  assert.equal(byType.get("max_risk_amount").status, "violation");
+  assert.equal(byType.get("max_risk_amount").manualStatus, undefined);
+
+  const backtestTrade = await Trade.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    marketType: "crypto",
+    symbol: "TEST",
+    tradeDirection: "long",
+    entryPrice: 100,
+    stoplossPrice: 99,
+    riskPercent: 2,
+    riskAmount: 10,
+    tradeMode: "backtest",
+    tradeStatus: "live",
+    dateTime: new Date("2024-01-02T10:30:00Z"),
+    entryTime: new Date("2024-01-02T10:30:00Z"),
+  });
+  assert.deepEqual(await evaluateTradeRules(backtestTrade, testUserId, testAccountId), []);
+
+  const missingEntryId = new mongoose.Types.ObjectId();
+  await Trade.collection.insertOne({
+    _id: missingEntryId,
+    userId: testUserId,
+    accountId: testAccountId,
+    marketType: "crypto",
+    symbol: "TEST",
+    tradeDirection: "long",
+    entryPrice: 100,
+    stoplossPrice: 99,
+    riskPercent: 1,
+    riskAmount: 10,
+    dateTime: new Date("2024-01-02T10:00:00Z"),
+    tradeStatus: "live",
+  });
+  const missingTimeEvaluations = await evaluateTradeCompliance({ userId: testUserId, tradeId: missingEntryId });
+  assert.equal(
+    missingTimeEvaluations.find((evaluation) => String(evaluation.ruleId) === String(rules[0]._id)).status,
+    "not_evaluable",
+  );
+
+  const performanceTrades = await Trade.create([
+    {
+      userId: testUserId,
+      accountId: performanceAccountId,
+      marketType: "crypto",
+      symbol: "RISKY",
+      tradeDirection: "long",
+      entryPrice: 100,
+      stoplossPrice: 99,
+      riskPercent: 2,
+      riskAmount: 10,
+      pnl: 20,
+      tradeStatus: "exited",
+      dateTime: new Date("2024-01-02T10:00:00Z"),
+      entryTime: new Date("2024-01-02T10:00:00Z"),
+      exitTime: new Date("2024-01-02T11:00:00Z"),
+      excursions: { mfePnl: 25 },
+    },
+    {
+      userId: testUserId,
+      accountId: performanceAccountId,
+      marketType: "crypto",
+      symbol: "CLEAN",
+      tradeDirection: "long",
+      entryPrice: 100,
+      stoplossPrice: 99,
+      riskPercent: 0.5,
+      riskAmount: 10,
+      pnl: -5,
+      tradeStatus: "exited",
+      dateTime: new Date("2024-01-02T12:00:00Z"),
+      entryTime: new Date("2024-01-02T12:00:00Z"),
+      exitTime: new Date("2024-01-02T13:00:00Z"),
+    },
+  ]);
+  await Promise.all(performanceTrades.map((trade) =>
+    evaluateTradeRules(trade, testUserId, performanceAccountId)));
+
+  const summaryResponse = {
+    statusCode: 200,
+    body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await getSummary({
+    userID: testUserId.toString(),
+    query: {
+      accountId: performanceAccountId.toString(),
+      startDate: "2024-01-02",
+      endDate: "2024-01-02",
+      includeImported: "false",
+    },
+  }, summaryResponse);
+  assert.equal(summaryResponse.body.impactComparison.violatedTrades.count, 1);
+  assert.equal(summaryResponse.body.impactComparison.violatedTrades.netPnl, 20);
+  assert.equal(summaryResponse.body.impactComparison.cleanTrades.count, 1);
+  assert.equal(summaryResponse.body.impactComparison.cleanTrades.netPnl, -5);
+  assert.equal(summaryResponse.body.byRule[0].violationCount, 1);
+  assert.equal(summaryResponse.body.byRule[0].totalNetPnl, 20);
 });

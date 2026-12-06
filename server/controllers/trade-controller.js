@@ -1,8 +1,26 @@
 const mongoose = require("mongoose");
 const Trade = require("../models/trade-model");
+const RuleEvaluation = require("../models/rule-evaluation-model");
 const cloudinary = require("../config/cloudinary");
 const { getMaxScreenshots, getMaxTrades } = require("../config/planLimits");
 const { getEffectiveProAccess } = require("../services/pro-access-service");
+
+const clearTradeEvaluations = (trade, userId) => RuleEvaluation.deleteMany({
+  userId,
+  accountId: trade.accountId,
+  tradeId: trade._id,
+});
+
+const syncTradeEvaluations = async (trade, userId) => {
+  if (!trade) throw new Error("Trade not found while updating compliance evaluations");
+  if (trade.deleted) return clearTradeEvaluations(trade, userId);
+  const { evaluateTradeCompliance } = require("../services/compliance-service");
+  return evaluateTradeCompliance({
+    userId,
+    tradeId: trade._id,
+    accountId: trade.accountId,
+  });
+};
 
 const parseIncludeImported = (value, defaultValue = true) => {
   if (value === undefined || value === null || value === "")
@@ -529,10 +547,10 @@ const AddTrade = async (req, res) => {
       slippage: normalizedAccounting.slippage,
       commission: normalizedAccounting.commission,
       tradeResult: normalizedAccounting.tradeResult,
-      riskAmount: riskAmount == null ? 0 : Number(riskAmount),
-      initialRiskAmount: riskAmount == null ? 0 : Number(riskAmount),
+      riskAmount: riskAmount == null ? null : Number(riskAmount),
+      initialRiskAmount: riskAmount == null ? null : Number(riskAmount),
       initialStoplossPrice: Number(stoplossPrice),
-      riskPercent: riskPercent == null ? 0 : Number(riskPercent),
+      riskPercent: riskPercent == null ? null : Number(riskPercent),
       tradeMode: normalizedTradeMode,
       balanceAfterTrade:
         balanceAfterTrade == null ? 0 : Number(balanceAfterTrade),
@@ -577,8 +595,8 @@ const AddTrade = async (req, res) => {
     const savedTrade = await Trade.create(tradeToSave);
 
     try {
-      const { evaluateTradeCompliance } = require("../services/compliance-service");
-      await evaluateTradeCompliance({ userId, tradeId: savedTrade._id });
+      const { evaluateTradeRules } = require("../services/compliance-service");
+      await evaluateTradeRules(savedTrade, userId, savedTrade.accountId);
     } catch (complianceError) {
       console.error("Failed to evaluate trade compliance after create:", complianceError);
     }
@@ -875,7 +893,6 @@ const closeTradeByID = async (req, res, next) => {
       if (session !== undefined) {
         update.session = (session || "").toString().trim().toLowerCase();
       }
-
       if (tradeGrade !== undefined) {
         update.tradeGrade = normalizeTradeGrade(tradeGrade);
       }
@@ -948,8 +965,8 @@ const closeTradeByID = async (req, res, next) => {
       }
 
       try {
-        const { evaluateTradeCompliance } = require("../services/compliance-service");
-        await evaluateTradeCompliance({ userId, tradeId: updated._id });
+        const { evaluateTradeRules } = require("../services/compliance-service");
+        await evaluateTradeRules(updated, userId, updated.accountId);
       } catch (complianceError) {
         console.error("Failed to evaluate trade compliance after update:", complianceError        );
       }
@@ -1095,6 +1112,7 @@ const closeTradeByID = async (req, res, next) => {
         update.hypotheticalPnl = trade.hypotheticalPnl ?? null;
         update.hypotheticalResult = trade.hypotheticalResult || "pending";
       }
+
     }
 
     let parsedExitTimestamps = exitTimestamps;
@@ -1209,8 +1227,8 @@ const closeTradeByID = async (req, res, next) => {
     }
 
     try {
-      const { evaluateTradeCompliance } = require("../services/compliance-service");
-      await evaluateTradeCompliance({ userId, tradeId: updated._id });
+      const { evaluateTradeRules } = require("../services/compliance-service");
+      await evaluateTradeRules(updated, userId, updated.accountId);
     } catch (complianceError) {
       console.error("Failed to evaluate trade compliance after close:", complianceError);
     }
@@ -1241,6 +1259,7 @@ const deleteTradeById = async (req, res, next) => {
       { deleted: true, deletedAt: new Date(), deletedBy: userId },
       { new: true },
     ).lean();
+    await clearTradeEvaluations(trade, userId);
 
     // Audit log
     try {
@@ -1467,6 +1486,7 @@ const restoreTradeById = async (req, res) => {
       { deleted: false, deletedAt: null, deletedBy: null },
       { new: true },
     ).lean();
+    await syncTradeEvaluations(updated, userId);
 
     try {
       await auditService.log({
@@ -1506,6 +1526,7 @@ const undoTradeById = async (req, res) => {
         { deleted: true, deletedAt: new Date(), deletedBy: userId },
         { new: true },
       ).lean();
+      await clearTradeEvaluations(deleted, userId);
       await auditService.log({
         action: "undo",
         collection: "trades",
@@ -1527,6 +1548,7 @@ const undoTradeById = async (req, res) => {
       const applied = await Trade.findOneAndUpdate({ _id: id }, before, {
         new: true,
       }).lean();
+      await syncTradeEvaluations(applied, userId);
       await auditService.log({
         action: "undo",
         collection: "trades",
@@ -1547,6 +1569,7 @@ const undoTradeById = async (req, res) => {
         { deleted: false, deletedAt: null, deletedBy: null },
         { new: true },
       ).lean();
+      await syncTradeEvaluations(restored, userId);
       await auditService.log({
         action: "undo",
         collection: "trades",

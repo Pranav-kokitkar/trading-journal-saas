@@ -225,6 +225,8 @@ export const TradeProvider = ({ children }) => {
         if (key === "tags") {
           // send tags as multiple fields so backend gets an array
           value.forEach((id) => formData.append("tags", id));
+        } else if (key === "ruleSelfChecks") {
+          formData.append(key, JSON.stringify(value));
         } else if (Array.isArray(value)) {
           // exitedPrice etc.
           formData.append(key, JSON.stringify(value));

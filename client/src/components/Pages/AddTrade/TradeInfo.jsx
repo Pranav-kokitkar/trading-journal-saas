@@ -3,6 +3,7 @@ import { useAuth } from "../../../store/Auth";
 import { useEffect, useState } from "react";
 import { getMaxScreenshots } from "../../../config/planLimits";
 import { API_BASE_URL } from "../../../config/api";
+import { toastHelper } from "../../../utils/toastHelper";
 
 export const TradeInfo = ({
   trade,
@@ -40,7 +41,7 @@ export const TradeInfo = ({
     const remainingSlots = Math.max(uploadLimit - screenshots.length, 0);
 
     if (files.length > remainingSlots) {
-      alert(`You can upload up to ${remainingSlots} more screenshots.`);
+      toastHelper.warning(`You can upload up to ${remainingSlots} more screenshots.`);
       e.target.value = "";
       return;
     }
@@ -82,7 +83,7 @@ export const TradeInfo = ({
 
     const remainingSlots = Math.max(uploadLimit - screenshots.length, 0);
     if (files.length > remainingSlots) {
-      alert(`You can upload up to ${remainingSlots} more screenshots.`);
+      toastHelper.warning(`You can upload up to ${remainingSlots} more screenshots.`);
       return;
     }
 

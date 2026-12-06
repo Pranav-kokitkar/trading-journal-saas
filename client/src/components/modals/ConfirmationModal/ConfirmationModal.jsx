@@ -29,16 +29,21 @@ export const ConfirmationModal = ({
 
   return (
     <div className={styles.overlay}>
-      <div className={styles.modal}>
-        <h4>{title}</h4>
+      <div
+        className={styles.modal}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirmation-modal-title"
+      >
+        <h4 id="confirmation-modal-title">{title}</h4>
         <p>{message}</p>
 
         <div className={styles.actions}>
-          <button className={styles.cancelBtn} onClick={onCancel} disabled={isConfirming}>
+          <button type="button" className={styles.cancelBtn} onClick={onCancel} disabled={isConfirming}>
             {cancelText}
           </button>
 
-          <button className={styles.confirmBtn} onClick={handleConfirm} disabled={isConfirming}>
+          <button type="button" className={styles.confirmBtn} onClick={handleConfirm} disabled={isConfirming}>
             {isConfirming ? "Working..." : confirmText}
           </button>
         </div>

@@ -71,11 +71,11 @@ const tradeSchema = new mongoose.Schema({
   slippage: { type: Number, default: 0, min: 0 },
   commission: { type: Number, default: 0, min: 0 },
   tradeResult: { type: String, default: "" },
-  riskAmount: { type: Number, default: 0 },
+  riskAmount: { type: Number, default: null },
   initialRiskAmount: { type: Number, default: null },
   initialStoplossPrice: { type: Number, default: null },
   excursions: { type: tradeExcursionSchema, default: null },
-  riskPercent: { type: Number, default: 0 },
+  riskPercent: { type: Number, default: null },
   tradeMode: {
     type: String,
     enum: ["live", "backtest"],
@@ -92,6 +92,7 @@ const tradeSchema = new mongoose.Schema({
   tradeGrade: { type: String, default: "" },
   tradeConfidence: { type: Number, default: null, min: 0, max: 100 },
   confidence: { type: Number, default: null, min: 0, max: 100 },
+  ruleSelfChecks: { type: mongoose.Schema.Types.Mixed, default: {} },
   tags: [
     {
       type: mongoose.Schema.Types.ObjectId,

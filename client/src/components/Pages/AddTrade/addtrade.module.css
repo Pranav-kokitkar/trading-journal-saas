@@ -107,6 +107,70 @@
   border-left: 3px solid var(--accent);
 }
 
+.ruleChecklistIntro {
+  margin: -0.5rem 0 0;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.ruleChecklistList {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.ruleChecklistItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.ruleChecklistCopy {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.ruleChecklistCopy strong {
+  color: var(--text-primary);
+}
+
+.ruleChecklistCopy span {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.ruleChecklistChoices {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 0.5rem;
+}
+
+.ruleChecklistChoices button {
+  min-height: 2.2rem;
+  padding: 0 0.8rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card-strong);
+  color: var(--text-secondary);
+}
+
+.ruleChecklistChoices .followedActive {
+  border-color: var(--color-profit);
+  background: var(--color-profit-subtle);
+  color: var(--color-profit);
+}
+
+.ruleChecklistChoices .brokenActive {
+  border-color: var(--color-loss);
+  background: var(--color-loss-subtle);
+  color: var(--color-loss);
+}
+
 /* ===== Section Spacing ===== */
 .sectionSpacing {
   margin-bottom: 1.15rem;

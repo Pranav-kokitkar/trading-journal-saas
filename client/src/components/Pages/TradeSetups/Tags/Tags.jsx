@@ -413,7 +413,7 @@ export const Tags = ({ showHeading = true }) => {
       {/* Confirmation Modal for Delete */}
       <ConfirmationModal
         isOpen={isDeleteModalOpen}
-        title="Delete Tag?"
+        title={`Delete "${tags.find((item) => String(item._id) === String(tagToDelete))?.name || "this tag"}"?`}
         message="This tag will be permanently deleted and removed from all trades where it's used. This action cannot be undone."
         confirmText="Delete"
         cancelText="Cancel"

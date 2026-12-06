@@ -3,6 +3,11 @@
  * Uses premium dark theme CSS variables from theme.css
  */
 export const toastConfig = {
-  position: "top-center",
-  gutter: 12,
+  position: "top-right",
+  gutter: 8,
+  toastOptions: {
+    duration: 4000,
+    success: { duration: 3000 },
+    error: { duration: 4000 },
+  },
 };

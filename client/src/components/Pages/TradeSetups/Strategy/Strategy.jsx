@@ -406,7 +406,7 @@ export const Strategy = ({ showHeading = true }) => {
       {/* Delete Confirmation Modal */}
       <ConfirmationModal
         isOpen={isDeleteModalOpen}
-        title="Delete Strategy?"
+        title={`Delete "${strategies.find((item) => String(item._id) === String(strategyToDelete))?.name || "this strategy"}"?`}
         message="This strategy will be permanently deleted and removed from all trades where it's used. This action cannot be undone."
         confirmText="Delete"
         cancelText="Cancel"
