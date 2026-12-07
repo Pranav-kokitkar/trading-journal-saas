@@ -92,12 +92,15 @@ const validateRuleInput = async (body, userId, existing = null) => {
   const ruleType = body.ruleType || existing?.ruleType;
   const config = body.config ?? existing?.config;
   const { tradeScopes, tradeTypeScope } = normalizeTradeScopes(body, existing);
+  const normalizedConfig = ruleType === "allowed_time_window"
+    ? TradingRule.normalizeTimeWindowConfig(config)
+    : config;
   if (!validId(accountId)) throw new Error("Valid accountId is required");
   const account = await Account.findOne({ _id: accountId, userId, deleted: { $ne: true } })
     .select("timezone timeZone").lean();
   if (!account) throw new Error("Account not found");
   if (!RULE_TYPES.has(ruleType) || TradingRule.validateCategory(category, ruleType)) throw new Error("Unsupported rule type for category");
-  const configError = TradingRule.validateConfig(ruleType, config);
+  const configError = TradingRule.validateConfig(ruleType, normalizedConfig);
   if (configError) throw new Error(configError);
   if (strategyIds.length && await Strategy.countDocuments({
     _id: { $in: strategyIds },
@@ -108,7 +111,9 @@ const validateRuleInput = async (body, userId, existing = null) => {
     throw new Error("Strategy does not belong to this account");
   }
   if (!body.name && !existing?.name) throw new Error("Rule name is required");
-  const normalizedConfig = { ...config };
+  if (ruleType === "allowed_time_window" && !Array.isArray(normalizedConfig.windows)) {
+    throw new Error("windows must contain valid 24-hour startTime and endTime values.");
+  }
   if (ruleType === "allowed_time_window" && !normalizedConfig.timezone) {
     const user = await User.findById(userId).select("timezone timeZone").lean();
     normalizedConfig.timezone = account.timezone || account.timeZone || user?.timezone || user?.timeZone || "UTC";
@@ -341,7 +346,7 @@ const getTradeCompliance = async (req, res) => {
       accountId: trade.accountId,
       tradeId: trade._id,
       ruleId: { $in: activeRules.map((rule) => rule._id) },
-    }).sort({ evaluatedAt: -1 }).lean());
+    }).sort({ evaluatedAt: -1, createdAt: -1, _id: -1 }).lean());
   } catch (error) {
     return res.status(500).json({ message: "Failed to fetch compliance results" });
   }
@@ -399,7 +404,7 @@ const getSummary = async (req, res) => {
     const evaluationQuery = { ...query, ruleId: { $in: validRuleIds } };
     const latestEvaluations = [
       { $match: evaluationQuery },
-      { $sort: { evaluatedAt: -1 } },
+      { $sort: { evaluatedAt: -1, createdAt: -1, _id: -1 } },
       { $group: { _id: { accountId: "$accountId", tradeId: "$tradeId", ruleId: "$ruleId" }, evaluation: { $first: "$$ROOT" } } },
       { $replaceRoot: { newRoot: "$evaluation" } },
       { $lookup: { from: "tradingrules", localField: "ruleId", foreignField: "_id", as: "rule" } },
@@ -440,10 +445,10 @@ const getSummary = async (req, res) => {
       RuleEvaluation.aggregate([...latestEvaluations, { $group: { _id: "$status", count: { $sum: 1 } } }]),
       RuleEvaluation.aggregate([
         ...violationPipeline,
-        { $sort: { evaluatedAt: -1 } },
+        { $sort: { "trade.entryTime": -1, evaluatedAt: -1, createdAt: -1, _id: -1 } },
         { $skip: (page - 1) * limit },
         { $limit: limit },
-        { $project: { _id: 1, tradeId: { $toString: "$tradeId" }, status: 1, actual: 1, expected: 1, message: 1, evaluatedAt: 1, ruleId: { _id: "$ruleDetails._id", name: "$ruleDetails.name", severity: "$ruleDetails.severity" } } },
+        { $project: { _id: 1, tradeId: { $toString: "$tradeId" }, entryTime: "$trade.entryTime", status: 1, actual: 1, expected: 1, message: 1, evaluatedAt: 1, ruleId: { _id: "$ruleDetails._id", name: "$ruleDetails.name", severity: "$ruleDetails.severity" } } },
       ]),
       RuleEvaluation.aggregate([
         ...latestEvaluations,

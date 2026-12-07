@@ -122,7 +122,13 @@ const getLocalTimeParts = (date, timezone) => {
     }).formatToParts(date);
     const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
     const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(values.weekday);
-    return { weekday, minutes: Number(values.hour) * 60 + Number(values.minute) };
+    return {
+      weekday,
+      weekdayName: values.weekday,
+      hour: values.hour,
+      minute: values.minute,
+      minutes: Number(values.hour) * 60 + Number(values.minute),
+    };
   } catch {
     return null;
   }
@@ -216,9 +222,14 @@ const evaluateRule = async (rule, trade, account, dailyTrades, previousTrades, u
     case "allowed_time_window": {
       const entryTime = trade.entryTime && new Date(trade.entryTime);
       if (!entryTime || Number.isNaN(entryTime.getTime())) return notEvaluable("Trade entry time is missing.");
-      const start = /^([01]\d|2[0-3]):[0-5]\d$/.test(config.startTime || "") ? config.startTime : null;
-      const end = /^([01]\d|2[0-3]):[0-5]\d$/.test(config.endTime || "") ? config.endTime : null;
-      if (!start || !end) return notEvaluable("A valid time-window start and end are required.");
+      const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+      const windows = Array.isArray(config.windows)
+        ? config.windows
+        : [{ startTime: config.startTime, endTime: config.endTime }];
+      if (!windows.length || windows.some((window) =>
+        !window || !timePattern.test(window.startTime || "") || !timePattern.test(window.endTime || ""))) {
+        return notEvaluable("One or more allowed time windows are missing or invalid.");
+      }
       const timezone = config.timezone || account.timezone || account.timeZone || user?.timezone || user?.timeZone || "UTC";
       const local = getLocalTimeParts(entryTime, timezone);
       if (!local) return notEvaluable(`Timezone "${timezone}" is invalid.`);
@@ -226,16 +237,19 @@ const evaluateRule = async (rule, trade, account, dailyTrades, previousTrades, u
       if (days && (!days.length || !days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6))) {
         return notEvaluable("Allowed days of week must contain values from 0 to 6.");
       }
-      const startMinutes = Number(start.slice(0, 2)) * 60 + Number(start.slice(3));
-      const endMinutes = Number(end.slice(0, 2)) * 60 + Number(end.slice(3));
-      const insideWindow = startMinutes <= endMinutes
-        ? local.minutes >= startMinutes && local.minutes < endMinutes
-        : local.minutes >= startMinutes || local.minutes < endMinutes;
+      const insideWindow = windows.some(({ startTime, endTime }) => {
+        const startMinutes = Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3));
+        const endMinutes = Number(endTime.slice(0, 2)) * 60 + Number(endTime.slice(3));
+        return startMinutes <= endMinutes
+          ? local.minutes >= startMinutes && local.minutes < endMinutes
+          : local.minutes >= startMinutes || local.minutes < endMinutes;
+      });
       const dayAllowed = !days || days.includes(local.weekday);
-      const actual = { time: local.minutes, day: local.weekday, timezone };
+      const actual = `${local.weekdayName} ${local.hour}:${local.minute} (${timezone})`;
+      const expected = `${windows.map(({ startTime, endTime }) => `${startTime}–${endTime}`).join(", ")} (${timezone})`;
       return insideWindow && dayAllowed
-        ? pass(actual, config, "Trade entry is within the allowed time window.")
-        : violation(actual, config, "Trade entry is outside the allowed time window.");
+        ? pass(actual, expected, "Trade entry is within the allowed time window.")
+        : violation(actual, expected, "Trade entry is outside the allowed time window.");
     }
     case "max_consecutive_losses": {
       const maxLosses = number(config.maxLosses);
@@ -324,6 +338,21 @@ const getApplicableRules = async ({ userId, accountId, strategyId }) => {
   return applicableRules;
 };
 
+const formatExpectedValue = (value) => {
+  if (Array.isArray(value)) return value.map(formatExpectedValue).join(", ");
+  if (value && typeof value === "object") {
+    if (Object.prototype.hasOwnProperty.call(value, "operator")
+      && Object.prototype.hasOwnProperty.call(value, "value")) {
+      return `${formatExpectedValue(value.operator)} ${formatExpectedValue(value.value)}`;
+    }
+    const entries = Object.entries(value);
+    return entries.length
+      ? entries.map(([key, nestedValue]) => `${key}: ${formatExpectedValue(nestedValue)}`).join("; ")
+      : JSON.stringify(value);
+  }
+  return value;
+};
+
 const evaluateTradeRules = async (tradeInput, userId, accountId) => {
   const isTradeDocument = tradeInput &&
     typeof tradeInput === "object" &&
@@ -408,6 +437,7 @@ const evaluateTradeRules = async (tradeInput, userId, accountId) => {
           tradeId: trade._id,
           revision,
           ...result,
+          expected: formatExpectedValue(result.expected),
           ruleSnapshot: rule,
           evaluatedAt: new Date(),
         },

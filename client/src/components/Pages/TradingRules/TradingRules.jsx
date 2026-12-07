@@ -7,6 +7,12 @@ import { TradeHistoryTradeModal } from "../TradeHistory/TradeHistoryTradeModal";
 import { ConfirmationModal } from "../../modals/ConfirmationModal/ConfirmationModal";
 import { toastHelper } from "../../../utils/toastHelper";
 import { FaTrash } from "react-icons/fa";
+import {
+  tradeConfidenceRange,
+  tradeDirectionOptions,
+  tradeGradeOptions,
+  tradeSessionOptions,
+} from "../AddTrade/tradeOptions";
 import styles from "./TradingRules.module.css";
 
 const initialForm = {
@@ -24,6 +30,20 @@ const initialForm = {
 };
 
 const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const normalizeTimeString = (value) => {
+  const time = String(value || "").trim();
+  const twentyFourHour = /^(\d{1,2}):([0-5]\d)$/.exec(time);
+  if (twentyFourHour) {
+    const hour = Number(twentyFourHour[1]);
+    return hour <= 23 ? `${String(hour).padStart(2, "0")}:${twentyFourHour[2]}` : "";
+  }
+  const twelveHour = /^(\d{1,2}):([0-5]\d)\s*(AM|PM)$/i.exec(time);
+  if (!twelveHour) return "";
+  const hour = Number(twelveHour[1]);
+  if (hour < 1 || hour > 12) return "";
+  const normalizedHour = (hour % 12) + (twelveHour[3].toUpperCase() === "PM" ? 12 : 0);
+  return `${String(normalizedHour).padStart(2, "0")}:${twelveHour[2]}`;
+};
 const timezoneOptions = [...new Set([
   browserTimezone,
   "UTC",
@@ -31,6 +51,7 @@ const timezoneOptions = [...new Set([
   "Europe/London",
   "Asia/Kolkata",
   "Asia/Tokyo",
+  "Australia/Sydney",
 ])];
 const weekDays = [
   { label: "Mon", value: 1 },
@@ -54,7 +75,38 @@ const customFields = [
   ["dailyPnl", "Daily P&L"],
   ["consecutiveLosses", "Consecutive losses"],
 ];
-const customOperators = ["<=", ">=", "<", ">", "==", "!=", "in", "not_in", "between"];
+const numericCustomFields = [
+  "riskPercent",
+  "riskAmount",
+  "rr",
+  "confidence",
+  "tradesToday",
+  "dailyPnl",
+  "consecutiveLosses",
+];
+const numericCustomOperators = ["<=", ">=", "<", ">", "==", "!="];
+const categoricalCustomOperators = ["==", "!=", "in", "not_in"];
+const fixedCustomFieldOptions = {
+  direction: tradeDirectionOptions,
+  session: tradeSessionOptions,
+  grade: tradeGradeOptions.map(({ value }) => ({ value, label: value })),
+};
+const customFieldInputConfig = {
+  riskPercent: { type: "number", step: "0.1", min: 0, placeholder: "e.g., 1" },
+  riskAmount: { type: "number", step: "0.01", min: 0, placeholder: "e.g., 100" },
+  rr: { type: "number", step: "0.1", min: 0, placeholder: "e.g., 2" },
+  symbol: { type: "text", placeholder: "e.g., EURUSD, GBPUSD" },
+  confidence: {
+    type: "number",
+    step: tradeConfidenceRange.step,
+    min: tradeConfidenceRange.min,
+    max: tradeConfidenceRange.max,
+    placeholder: "e.g., 70",
+  },
+  tradesToday: { type: "number", step: "1", min: 0, placeholder: "e.g., 3" },
+  dailyPnl: { type: "number", step: "0.01", placeholder: "e.g., -200" },
+  consecutiveLosses: { type: "number", step: "1", min: 0, placeholder: "e.g., 2" },
+};
 const tradeScopeOptions = [
   ["live", "Live"],
   ["backtested", "Backtested"],
@@ -63,13 +115,30 @@ const tradeScopeOptions = [
   ["missed", "Missed"],
 ];
 const allTradeScopeValues = tradeScopeOptions.map(([value]) => value);
+const customOperatorsForField = (field) =>
+  numericCustomFields.includes(field) ? numericCustomOperators : categoricalCustomOperators;
+const defaultCustomOperator = (field) =>
+  numericCustomFields.includes(field) ? "<=" : "==";
+const formatEvaluationValue = (value) => {
+  if (Array.isArray(value)) return value.map(formatEvaluationValue).join(", ");
+  if (value && typeof value === "object") {
+    if (Object.prototype.hasOwnProperty.call(value, "operator")
+      && Object.prototype.hasOwnProperty.call(value, "value")) {
+      return `${formatEvaluationValue(value.operator)} ${formatEvaluationValue(value.value)}`;
+    }
+    const entries = Object.entries(value);
+    return entries.length
+      ? entries.map(([key, nestedValue]) => `${key}: ${formatEvaluationValue(nestedValue)}`).join("; ")
+      : JSON.stringify(value);
+  }
+  return value == null ? "—" : String(value);
+};
 
 const getInitialConfig = (ruleType) => {
   if (ruleType === "max_risk_percent") return { maxPercent: 1 };
   if (ruleType === "allowed_time_window") {
     return {
-      startTime: "",
-      endTime: "",
+      windows: [{ startTime: "", endTime: "" }],
       timezone: browserTimezone,
       daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
     };
@@ -104,13 +173,11 @@ const getAutoRuleName = (ruleType, config = {}) => {
 };
 
 const typeConfig = {
-  max_risk_percent: { key: "maxPercent", label: "Maximum percentage", type: "number", step: "0.1" },
-  max_daily_loss: { key: "maxLoss", label: "Maximum loss in account currency", type: "number", step: "0.01" },
-  max_trades_per_day: { key: "maxTrades", label: "Maximum trades", type: "number", step: "1" },
-  min_rr: { key: "minRatio", label: "Minimum R:R", type: "number", step: "0.1" },
-  max_risk_amount: { key: "maxAmount", label: "Maximum risk amount", type: "number", step: "0.01" },
-  allowed_directions: { key: "directions", label: "Directions (comma separated)", type: "text", placeholder: "long, short" },
-  allowed_sessions: { key: "sessions", label: "Sessions (comma separated)", type: "text", placeholder: "london, new york" },
+  max_risk_percent: { key: "maxPercent", label: "Maximum percentage", type: "number", step: "0.1", min: 0, placeholder: "e.g., 1" },
+  max_daily_loss: { key: "maxLoss", label: "Maximum loss in account currency", type: "number", step: "0.01", min: 0, placeholder: "e.g., 200" },
+  max_trades_per_day: { key: "maxTrades", label: "Maximum trades", type: "number", step: "1", min: 0, placeholder: "e.g., 3" },
+  min_rr: { key: "minRatio", label: "Minimum R:R", type: "number", step: "0.1", min: 0, placeholder: "e.g., 2" },
+  max_risk_amount: { key: "maxAmount", label: "Maximum risk amount", type: "number", step: "0.01", min: 0, placeholder: "e.g., 100" },
 };
 
 export const TradingRules = () => {
@@ -123,6 +190,7 @@ export const TradingRules = () => {
   const [rulePagination, setRulePagination] = useState({ total: 0, totalPages: 1 });
   const [form, setForm] = useState(initialForm);
   const lastAutoGeneratedName = useRef(initialForm.name);
+  const [advancedScopeOpen, setAdvancedScopeOpen] = useState(false);
   const [strategySearch, setStrategySearch] = useState("");
   const [editingId, setEditingId] = useState(null);
   const [filters, setFilters] = useState({ category: "", enabled: "", severity: "", search: "" });
@@ -213,10 +281,10 @@ export const TradingRules = () => {
   const categoryTypes = useMemo(
     () => {
       if (form.category === "risk_management") {
-        return ["max_risk_percent", "max_daily_loss", "max_trades_per_day", "required_stop_loss", "min_rr", "max_risk_amount", "max_consecutive_losses", "no_martingale_sizing", "custom_condition"];
+        return ["max_risk_percent", "max_daily_loss", "max_trades_per_day", "required_stop_loss", "min_rr", "max_risk_amount", "max_consecutive_losses", "no_martingale_sizing"];
       }
       if (form.category === "strategy_execution") {
-        return ["allowed_directions", "allowed_sessions", "allowed_time_window", "allowed_symbols", "custom_condition"];
+        return ["allowed_directions", "allowed_sessions", "allowed_time_window", "allowed_symbols"];
       }
       return [];
     },
@@ -232,18 +300,26 @@ export const TradingRules = () => {
     lastAutoGeneratedName.current = initialForm.name;
     setStrategySearch("");
     setEditingId(null);
+    setAdvancedScopeOpen(false);
   };
   const submit = async (event) => {
     event.preventDefault();
     if (!form.name.trim()) return toastHelper.error("Rule name is required");
     const config = { ...form.config };
     if (configField) {
-      config[configField.key] = ["directions", "sessions"].includes(configField.key)
-        ? configValue.split(",").map((value) => value.trim().toLowerCase()).filter(Boolean)
-        : Number(configValue);
+      config[configField.key] = Number(configValue);
     }
     if (form.ruleType === "allowed_time_window") {
-      config.daysOfWeek = (config.daysOfWeek || []).map(Number);
+      config.windows = (Array.isArray(config.windows) && config.windows.length
+        ? config.windows
+        : [{ startTime: "", endTime: "" }])
+        .map(({ startTime, endTime }) => ({
+          startTime: normalizeTimeString(startTime),
+          endTime: normalizeTimeString(endTime),
+        }));
+      config.daysOfWeek = (Array.isArray(config.daysOfWeek) && config.daysOfWeek.length
+        ? config.daysOfWeek
+        : weekDays.map(({ value }) => value)).map(Number);
     }
     if (form.ruleType === "max_consecutive_losses") {
       config.maxLosses = Number(config.maxLosses);
@@ -258,8 +334,13 @@ export const TradingRules = () => {
       delete config.symbolsInput;
     }
     if (form.ruleType === "custom_condition") {
-      if (["in", "not_in", "between"].includes(config.operator)) {
-        config.value = String(config.value || "").split(",").map((value) => value.trim()).filter(Boolean);
+      if (["in", "not_in"].includes(config.operator)) {
+        config.value = Array.isArray(config.value)
+          ? config.value
+          : String(config.value || "").split(",").map((value) => value.trim()).filter(Boolean);
+      }
+      if (numericCustomFields.includes(config.field) && config.value !== "") {
+        config.value = Number(config.value);
       }
     }
     try {
@@ -288,6 +369,17 @@ export const TradingRules = () => {
     const config = {
       ...getInitialConfig(rule.ruleType),
       ...(rule.config || {}),
+      ...(rule.ruleType === "allowed_time_window"
+        ? {
+      windows: (Array.isArray(rule.config?.windows) && rule.config.windows.length
+            ? rule.config.windows
+        : [{ startTime: rule.config?.startTime || "", endTime: rule.config?.endTime || "" }])
+        .map((window) => ({
+          startTime: normalizeTimeString(window.startTime),
+          endTime: normalizeTimeString(window.endTime),
+        })),
+        }
+        : {}),
       ...(rule.ruleType === "allowed_symbols"
         ? { symbolsInput: (rule.config?.symbols || rule.config?.allowedSymbols || []).join(", ") }
         : {}),
@@ -311,18 +403,53 @@ export const TradingRules = () => {
     });
   };
 
-  const updateConfig = (key, value) => {
+  const updateConfigs = (updates) => {
+    const nextConfig = { ...form.config, ...updates };
     const shouldUpdateName = form.ruleType === "custom_condition"
       && form.name === lastAutoGeneratedName.current;
     const autoName = shouldUpdateName
-      ? getAutoRuleName(form.ruleType, { ...form.config, [key]: value })
+      ? getAutoRuleName(form.ruleType, nextConfig)
       : null;
     if (autoName !== null) lastAutoGeneratedName.current = autoName;
     setForm((current) => ({
       ...current,
-      config: { ...current.config, [key]: value },
+      config: { ...current.config, ...updates },
       ...(autoName !== null ? { name: autoName } : {}),
     }));
+  };
+
+  const updateConfig = (key, value) => updateConfigs({ [key]: value });
+
+  const updateTimeWindow = (index, key, value) => {
+    const windows = (form.config.windows || []).map((window, windowIndex) =>
+      windowIndex === index ? { ...window, [key]: normalizeTimeString(value) } : window);
+    updateConfig("windows", windows);
+  };
+
+  const addTimeWindow = () => updateConfig("windows", [
+    ...(form.config.windows || []),
+    { startTime: "", endTime: "" },
+  ]);
+
+  const removeTimeWindow = (index) => updateConfig("windows",
+    (form.config.windows || []).filter((_, windowIndex) => windowIndex !== index));
+
+  const changeConditionField = (field) => {
+    updateConfigs({
+      field,
+      operator: defaultCustomOperator(field),
+      value: "",
+    });
+  };
+
+  const changeConditionOperator = (operator) => {
+    let value = form.config.value;
+    if (["in", "not_in"].includes(operator)) {
+      value = Array.isArray(value) ? value : value === "" || value == null ? [] : [value];
+    } else if (Array.isArray(value)) {
+      value = value[0] || "";
+    }
+    updateConfigs({ operator, value });
   };
 
   const changeRuleType = (ruleType, category = form.category) => {
@@ -370,15 +497,44 @@ export const TradingRules = () => {
       : [...days, day]);
   };
 
+  const toggleConfigOption = (key, option) => {
+    const selected = new Set(Array.isArray(form.config[key]) ? form.config[key] : []);
+    if (selected.has(option)) selected.delete(option);
+    else selected.add(option);
+    updateConfig(key, [...selected]);
+  };
+
+  const toggleCustomOption = (option, multiple) => {
+    if (!multiple) {
+      updateConfig("value", form.config.value === option ? "" : option);
+      return;
+    }
+    const selected = new Set(Array.isArray(form.config.value) ? form.config.value : []);
+    if (selected.has(option)) selected.delete(option);
+    else selected.add(option);
+    updateConfig("value", [...selected]);
+  };
+
   const renderTypeConfig = () => {
     if (form.ruleType === "allowed_time_window") {
       return (
         <div className={styles.typeFields}>
-          <div className={styles.row}>
-            <label>Start time<input type="time" value={form.config.startTime || ""} onChange={(event) => updateConfig("startTime", event.target.value)} required /></label>
-            <label>End time<input type="time" value={form.config.endTime || ""} onChange={(event) => updateConfig("endTime", event.target.value)} required /></label>
+          <div className={styles.windowRows}>
+            {(form.config.windows || []).map((window, index) => (
+              <div className={styles.windowRow} key={index}>
+                <label>Start time<input type="time" value={window.startTime || ""} onChange={(event) => updateTimeWindow(index, "startTime", event.target.value)} required /></label>
+                <label>End time<input type="time" value={window.endTime || ""} onChange={(event) => updateTimeWindow(index, "endTime", event.target.value)} required /></label>
+                {form.config.windows.length > 1 && <button className={styles.removeWindowButton} type="button" onClick={() => removeTimeWindow(index)} aria-label={`Remove time window ${index + 1}`}>Remove</button>}
+              </div>
+            ))}
           </div>
-          <label>Timezone<select value={form.config.timezone || browserTimezone} onChange={(event) => updateConfig("timezone", event.target.value)}>{[...new Set([form.config.timezone || browserTimezone, ...timezoneOptions])].map((timezone) => <option key={timezone} value={timezone}>{timezone}{timezone === browserTimezone ? " (browser)" : ""}</option>)}</select></label>
+          <button className={styles.addWindowButton} type="button" onClick={addTimeWindow}>+ Add window</button>
+          <label>Timezone<select value={form.config.timezone || browserTimezone} onChange={(event) => updateConfig("timezone", event.target.value)}>
+            {[...new Set([form.config.timezone || browserTimezone, ...timezoneOptions])].map((timezone) => (
+              <option key={timezone} value={timezone}>{timezone}{timezone === browserTimezone ? " (browser)" : ""}</option>
+            ))}
+          </select></label>
+          <p className={styles.ruleHint}>Allowed time windows are checked against the trade entry time.</p>
           <div className={styles.dayPicker}>
             <span>Allowed days</span>
             <div className={styles.dayPills}>{weekDays.map(({ label, value }) => <button key={value} type="button" className={(form.config.daysOfWeek || []).includes(value) ? styles.dayActive : ""} aria-pressed={(form.config.daysOfWeek || []).includes(value)} onClick={() => toggleWeekDay(value)}>{label}</button>)}</div>
@@ -389,8 +545,8 @@ export const TradingRules = () => {
     if (form.ruleType === "max_consecutive_losses") {
       return (
         <div className={`${styles.row} ${styles.typeFields}`}>
-          <label>Max consecutive losses<input type="number" min="1" step="1" value={form.config.maxLosses ?? ""} onChange={(event) => updateConfig("maxLosses", event.target.value)} required /></label>
-          <label>Cooldown minutes (optional)<input type="number" min="0" step="1" value={form.config.cooldownMinutes ?? ""} onChange={(event) => updateConfig("cooldownMinutes", event.target.value)} /></label>
+          <label>Max consecutive losses<input type="number" min="1" step="1" placeholder="e.g., 2" value={form.config.maxLosses ?? ""} onChange={(event) => updateConfig("maxLosses", event.target.value)} required /></label>
+          <label>Cooldown minutes (optional)<input type="number" min="0" step="1" placeholder="e.g., 30 (mins, optional)" value={form.config.cooldownMinutes ?? ""} onChange={(event) => updateConfig("cooldownMinutes", event.target.value)} /></label>
         </div>
       );
     }
@@ -398,20 +554,85 @@ export const TradingRules = () => {
       return <p className={styles.ruleHint}>Keep risk size at or below the previous trade after a loss.</p>;
     }
     if (form.ruleType === "allowed_symbols") {
-      return <label>Allowed symbols<input placeholder="EURUSD, BTCUSD, AAPL" value={form.config.symbolsInput ?? (form.config.symbols || form.config.allowedSymbols || []).join(", ")} onChange={(event) => updateConfig("symbolsInput", event.target.value)} required /></label>;
+      return <label>Allowed symbols<input placeholder="e.g., EURUSD, GBPUSD" value={form.config.symbolsInput ?? (form.config.symbols || form.config.allowedSymbols || []).join(", ")} onChange={(event) => updateConfig("symbolsInput", event.target.value)} required /></label>;
+    }
+    if (form.ruleType === "allowed_directions" || form.ruleType === "allowed_sessions") {
+      const directionRule = form.ruleType === "allowed_directions";
+      const options = directionRule ? tradeDirectionOptions : tradeSessionOptions;
+      const key = directionRule ? "directions" : "sessions";
+      return (
+        <div className={styles.choiceField}>
+          <span>{directionRule ? "Allowed directions" : "Allowed sessions"}</span>
+          <div className={styles.choicePills} role="group" aria-label={directionRule ? "Allowed directions" : "Allowed sessions"}>
+            {options.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                className={`${styles.choicePill} ${(form.config[key] || []).includes(value) ? styles.choicePillActive : ""}`}
+                aria-pressed={(form.config[key] || []).includes(value)}
+                onClick={() => toggleConfigOption(key, value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      );
     }
     if (form.category === "custom_condition" || form.ruleType === "custom_condition") {
       const operator = form.config.operator || "<=";
+      const field = form.config.field || "riskPercent";
+      const fieldOptions = fixedCustomFieldOptions[field];
+      const operators = customOperatorsForField(field);
+      const inputConfig = customFieldInputConfig[field] || { type: "text", placeholder: "Enter a value" };
+      const isMultiple = ["in", "not_in"].includes(operator);
+      const selectedValues = Array.isArray(form.config.value) ? form.config.value : [];
+      const valueText = Array.isArray(form.config.value) ? form.config.value.join(", ") : (form.config.value ?? "");
       return (
         <div className={`${styles.customCondition} ${styles.typeFields}`}>
-          <label>Field<select value={form.config.field || "riskPercent"} onChange={(event) => updateConfig("field", event.target.value)}>{customFields.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label>Operator<select value={operator} onChange={(event) => updateConfig("operator", event.target.value)}>{customOperators.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-          <label>Value<input placeholder={["in", "not_in", "between"].includes(operator) ? "Separate values with commas" : "Enter a value"} value={Array.isArray(form.config.value) ? form.config.value.join(", ") : (form.config.value ?? "")} onChange={(event) => updateConfig("value", event.target.value)} required /></label>
+          <label>Field<select value={field} onChange={(event) => changeConditionField(event.target.value)}>{customFields.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label>Operator<select value={operators.includes(operator) ? operator : defaultCustomOperator(field)} onChange={(event) => changeConditionOperator(event.target.value)}>{operators.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+          {fieldOptions ? (
+            <div className={styles.choiceField}>
+              <span>Value</span>
+              <div className={styles.choicePills} role="group" aria-label={`${customFields.find(([value]) => value === field)?.[1] || field} value`}>
+                {fieldOptions.map(({ value, label }) => {
+                  const selected = isMultiple
+                    ? selectedValues.includes(value)
+                    : form.config.value === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      className={`${styles.choicePill} ${selected ? styles.choicePillActive : ""}`}
+                      aria-pressed={selected}
+                      onClick={() => toggleCustomOption(value, isMultiple)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <label>Value<input
+              type={inputConfig.type}
+              min={inputConfig.min}
+              max={inputConfig.max}
+              step={inputConfig.step}
+              placeholder={field === "symbol"
+                ? inputConfig.placeholder
+                : isMultiple ? "Separate values with commas" : inputConfig.placeholder}
+              value={valueText}
+              onChange={(event) => updateConfig("value", event.target.value)}
+              required
+            /></label>
+          )}
         </div>
       );
     }
     if (configField) {
-      return <label>{configField.label}<input type={configField.type} step={configField.step} min={configField.type === "number" ? "0" : undefined} placeholder={configField.placeholder} value={configValue} onChange={(event) => updateConfig(configField.key, event.target.value)} required /></label>;
+      return <label>{configField.label}<input type={configField.type} step={configField.step} min={configField.min} placeholder={configField.placeholder} value={configValue} onChange={(event) => updateConfig(configField.key, event.target.value)} required /></label>;
     }
     return null;
   };
@@ -591,7 +812,7 @@ export const TradingRules = () => {
             <input type="date" aria-label="Violations to date" value={violationFilters.toDate} onChange={(e) => setViolationFilters({ ...violationFilters, toDate: e.target.value })} />
             <select value={violationFilters.severity} onChange={(e) => setViolationFilters({ ...violationFilters, severity: e.target.value })}><option value="">All severity</option><option value="info">Info</option><option value="warning">Warning</option><option value="critical">Critical</option></select>
           </div>}
-          {loading && !summary ? <p>Loading violations...</p> : !summary?.violations?.length ? <p className={styles.empty}>{hasViolationFilters ? "No rule violations match the current filters." : "No rule violations recorded yet."}</p> : <div className={styles.rulesScroll}><div className={styles.rules}>{summary.violations.map((evaluation) => <article className={styles.rule} key={evaluation._id}><div><strong>{evaluation.ruleId?.name || "Trading rule"}</strong><span>{new Date(evaluation.evaluatedAt).toLocaleString()} · {evaluation.message}</span><p>Actual: {String(evaluation.actual)} · Expected: {String(evaluation.expected)}</p><button className={styles.viewTradeButton} type="button" onClick={() => viewTrade(evaluation.tradeId)} disabled={tradeLoading}>{tradeLoading ? "Loading trade..." : "View trade"}</button></div><span className={`${styles.badge} ${styles.critical}`}>{evaluation.ruleId?.severity || "Violation"}</span></article>)}</div></div>}
+          {loading && !summary ? <p>Loading violations...</p> : !summary?.violations?.length ? <p className={styles.empty}>{hasViolationFilters ? "No rule violations match the current filters." : "No rule violations recorded yet."}</p> : <div className={styles.rulesScroll}><div className={styles.rules}>{summary.violations.map((evaluation) => <article className={styles.rule} key={evaluation._id}><div><strong>{evaluation.ruleId?.name || "Trading rule"}</strong><span>Trade: {evaluation.entryTime ? new Date(evaluation.entryTime).toLocaleString() : "Entry time unavailable"} · {evaluation.message}</span><span>Evaluated: {new Date(evaluation.evaluatedAt).toLocaleString()}</span><p>Actual: {formatEvaluationValue(evaluation.actual)} · Expected: {formatEvaluationValue(evaluation.expected)}</p><button className={styles.viewTradeButton} type="button" onClick={() => viewTrade(evaluation.tradeId)} disabled={tradeLoading}>{tradeLoading ? "Loading trade..." : "View trade"}</button></div><span className={`${styles.badge} ${styles.critical}`}>{evaluation.ruleId?.severity || "Violation"}</span></article>)}</div></div>}
           {(summary?.violationPagination?.total || 0) > 0 && <div className={styles.pagination}><span>Showing {summary?.violations?.length || 0} of {summary.violationPagination.total} violations</span>{(summary?.violations?.length || 0) < (summary?.violationPagination?.total || 0) && <button type="button" disabled={loading} onClick={() => setViolationPage((page) => page + 1)}>{loading ? "Loading..." : "Show more"}</button>}</div>}
         </div>
         </div>
@@ -602,28 +823,44 @@ export const TradingRules = () => {
           <label>Category<select value={form.category} onChange={(e) => { const category = e.target.value; const ruleType = category === "custom_condition" ? "custom_condition" : category === "risk_management" ? "max_risk_percent" : "allowed_directions"; changeRuleType(ruleType, category); }}><option value="risk_management">Risk management</option><option value="strategy_execution">Strategy execution</option><option value="custom_condition">Custom condition</option></select></label>
           {form.category !== "custom_condition" && <label>Rule type<select value={form.ruleType} onChange={(e) => changeRuleType(e.target.value)}>{categoryTypes.map((type) => <option key={type} value={type}>{typeLabels[type]}</option>)}</select></label>}
           {renderTypeConfig()}
-          <div className={styles.scopePicker}>
-            <span>Trade scope</span>
-            <span className={styles.scopeHint}>Choose one or more trade types; selected scopes are highlighted.</span>
-            <div className={styles.scopeChips} role="group" aria-label="Trade scope">
-              <button type="button" className={`${styles.scopeChip} ${form.tradeScopes.includes("all") || allTradeScopeValues.every((scope) => form.tradeScopes.includes(scope)) ? styles.scopeChipActive : ""}`} aria-pressed={form.tradeScopes.includes("all") || allTradeScopeValues.every((scope) => form.tradeScopes.includes(scope))} onClick={() => setForm((current) => ({ ...current, tradeScopes: current.tradeScopes.includes("all") || allTradeScopeValues.every((scope) => current.tradeScopes.includes(scope)) ? ["live"] : ["all"] }))}>All trades</button>
-              {tradeScopeOptions.map(([value, label]) => {
-                const selected = form.tradeScopes.includes("all") || form.tradeScopes.includes(value);
-                return <button key={value} type="button" className={`${styles.scopeChip} ${selected ? styles.scopeChipActive : ""}`} aria-pressed={selected} onClick={() => toggleTradeScope(value)}>{label}</button>;
-              })}
+          <div className={styles.advancedScope}>
+            <button
+              type="button"
+              className={styles.advancedScopeToggle}
+              aria-expanded={advancedScopeOpen}
+              aria-controls="advanced-scope-fields"
+              onClick={() => setAdvancedScopeOpen((open) => !open)}
+            >
+              <span className={styles.advancedScopeCopy}>
+                <strong>Advanced scope</strong>
+              </span>
+              <span className={styles.advancedScopeChevron} aria-hidden="true" />
+            </button>
+            <div id="advanced-scope-fields" className={styles.advancedScopeFields} hidden={!advancedScopeOpen}>
+              <div className={styles.scopePicker}>
+                <span>Trade scope</span>
+                <span className={styles.scopeHint}>Choose one or more trade types; selected scopes are highlighted.</span>
+                <div className={styles.scopeChips} role="group" aria-label="Trade scope">
+                  <button type="button" className={`${styles.scopeChip} ${form.tradeScopes.includes("all") || allTradeScopeValues.every((scope) => form.tradeScopes.includes(scope)) ? styles.scopeChipActive : ""}`} aria-pressed={form.tradeScopes.includes("all") || allTradeScopeValues.every((scope) => form.tradeScopes.includes(scope))} onClick={() => setForm((current) => ({ ...current, tradeScopes: current.tradeScopes.includes("all") || allTradeScopeValues.every((scope) => current.tradeScopes.includes(scope)) ? ["live"] : ["all"] }))}>All trades</button>
+                  {tradeScopeOptions.map(([value, label]) => {
+                    const selected = form.tradeScopes.includes("all") || form.tradeScopes.includes(value);
+                    return <button key={value} type="button" className={`${styles.scopeChip} ${selected ? styles.scopeChipActive : ""}`} aria-pressed={selected} onClick={() => toggleTradeScope(value)}>{label}</button>;
+                  })}
+                </div>
+              </div>
+              <div className={styles.scopePicker}>
+                <span>Strategy scope</span>
+                {strategies.length > 6 && <input className={styles.strategySearch} type="search" aria-label="Search strategies" placeholder="Search strategies..." value={strategySearch} onChange={(event) => setStrategySearch(event.target.value)} />}
+                <div className={styles.scopeChips} role="group" aria-label="Strategy scope">
+                  <button type="button" className={`${styles.scopeChip} ${form.strategyIds.length === 0 ? styles.scopeChipActive : ""}`} aria-pressed={form.strategyIds.length === 0} onClick={() => setForm((current) => ({ ...current, strategyIds: [] }))}>All strategies</button>
+                  {strategies.filter((strategy) => String(strategy.name || "").toLowerCase().includes(strategySearch.trim().toLowerCase())).map((strategy) => {
+                    const selected = form.strategyIds.map(String).includes(String(strategy._id));
+                    return <button key={strategy._id} type="button" className={`${styles.scopeChip} ${selected ? styles.scopeChipActive : ""}`} aria-pressed={selected} onClick={() => toggleStrategy(strategy._id)}>{strategy.name}</button>;
+                  })}
+                </div>
+                {strategies.length > 0 && strategies.filter((strategy) => String(strategy.name || "").toLowerCase().includes(strategySearch.trim().toLowerCase())).length === 0 && <span className={styles.noStrategies}>No strategies match your search.</span>}
+              </div>
             </div>
-          </div>
-          <div className={styles.scopePicker}>
-            <span>Strategy scope</span>
-            {strategies.length > 6 && <input className={styles.strategySearch} type="search" aria-label="Search strategies" placeholder="Search strategies..." value={strategySearch} onChange={(event) => setStrategySearch(event.target.value)} />}
-            <div className={styles.scopeChips} role="group" aria-label="Strategy scope">
-              <button type="button" className={`${styles.scopeChip} ${form.strategyIds.length === 0 ? styles.scopeChipActive : ""}`} aria-pressed={form.strategyIds.length === 0} onClick={() => setForm((current) => ({ ...current, strategyIds: [] }))}>All strategies</button>
-              {strategies.filter((strategy) => String(strategy.name || "").toLowerCase().includes(strategySearch.trim().toLowerCase())).map((strategy) => {
-                const selected = form.strategyIds.map(String).includes(String(strategy._id));
-                return <button key={strategy._id} type="button" className={`${styles.scopeChip} ${selected ? styles.scopeChipActive : ""}`} aria-pressed={selected} onClick={() => toggleStrategy(strategy._id)}>{strategy.name}</button>;
-              })}
-            </div>
-            {strategies.length > 0 && strategies.filter((strategy) => String(strategy.name || "").toLowerCase().includes(strategySearch.trim().toLowerCase())).length === 0 && <span className={styles.noStrategies}>No strategies match your search.</span>}
           </div>
           <label>Severity<select value={form.severity} onChange={(e) => setForm({ ...form, severity: e.target.value })}><option value="info">Info</option><option value="warning">Warning</option><option value="critical">Critical</option></select></label>
           {form.strategyIds.length > 0 && <label className={styles.check}><input type="checkbox" checked={form.override} onChange={(e) => setForm({ ...form, override: e.target.checked })} /> Override the account-level rule of the same type</label>}

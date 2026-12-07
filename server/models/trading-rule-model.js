@@ -27,6 +27,48 @@ const validateRuleCategory = (category, ruleType) =>
     ? null
     : "Unsupported rule type for category";
 
+const normalizeTimeString = (value) => {
+  if (typeof value !== "string") return value;
+  const time = value.trim();
+  const twentyFourHour = /^(\d{1,2}):([0-5]\d)$/.exec(time);
+  if (twentyFourHour) {
+    const hour = Number(twentyFourHour[1]);
+    return hour <= 23 ? `${String(hour).padStart(2, "0")}:${twentyFourHour[2]}` : value;
+  }
+  const twelveHour = /^(\d{1,2}):([0-5]\d)\s*(AM|PM)$/i.exec(time);
+  if (!twelveHour) return value;
+  const hour = Number(twelveHour[1]);
+  if (hour < 1 || hour > 12) return value;
+  const normalizedHour = (hour % 12) + (twelveHour[3].toUpperCase() === "PM" ? 12 : 0);
+  return `${String(normalizedHour).padStart(2, "0")}:${twelveHour[2]}`;
+};
+
+const normalizeTimeWindowConfig = (config) => {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return config;
+  const windows = config.windows === undefined
+    ? [{ startTime: config.startTime, endTime: config.endTime }]
+    : config.windows;
+  const normalizedConfig = { ...config };
+  if (Array.isArray(windows)) {
+    normalizedConfig.windows = windows.map((window) => {
+      if (!window || typeof window !== "object" || Array.isArray(window)) return window;
+      return {
+        ...window,
+        startTime: normalizeTimeString(window.startTime),
+        endTime: normalizeTimeString(window.endTime),
+      };
+    });
+  } else {
+    normalizedConfig.windows = windows;
+  }
+  if (config.startTime !== undefined) normalizedConfig.startTime = normalizeTimeString(config.startTime);
+  if (config.endTime !== undefined) normalizedConfig.endTime = normalizeTimeString(config.endTime);
+  if (Array.isArray(config.daysOfWeek) && config.daysOfWeek.length === 0) {
+    normalizedConfig.daysOfWeek = [0, 1, 2, 3, 4, 5, 6];
+  }
+  return normalizedConfig;
+};
+
 const validateRuleConfig = (ruleType, config) => {
   if (!config || typeof config !== "object" || Array.isArray(config)) return "Rule config must be an object.";
   const validNumber = (value, minimum = 0) => Number.isFinite(Number(value)) && Number(value) >= minimum;
@@ -39,8 +81,15 @@ const validateRuleConfig = (ruleType, config) => {
     case "allowed_sessions": return Array.isArray(config.sessions) && config.sessions.length ? null : "sessions must be a non-empty array.";
     case "max_risk_amount": return validNumber(config.maxAmount) ? null : "maxAmount must be a non-negative number.";
     case "allowed_time_window": {
+      Object.assign(config, normalizeTimeWindowConfig(config));
       const timePattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-      if (!timePattern.test(config.startTime || "") || !timePattern.test(config.endTime || "")) return "startTime and endTime must use HH:mm.";
+      const windows = config.windows;
+      if (!Array.isArray(windows) || !windows.length || windows.some((window) =>
+        !window || typeof window !== "object"
+        || !timePattern.test(window.startTime || "")
+        || !timePattern.test(window.endTime || ""))) {
+        return "windows must contain valid 24-hour startTime and endTime values.";
+      }
       if (config.daysOfWeek !== undefined && (!Array.isArray(config.daysOfWeek) || !config.daysOfWeek.length || !config.daysOfWeek.every((day) => Number.isInteger(day) && day >= 0 && day <= 6))) return "daysOfWeek must contain values from 0 to 6.";
       if (config.timezone !== undefined && (typeof config.timezone !== "string" || !config.timezone.trim())) return "timezone must be a non-empty string.";
       return null;
@@ -142,6 +191,9 @@ const tradingRuleSchema = new mongoose.Schema(
 
 tradingRuleSchema.pre("validate", function validateConfig(next) {
   if (this.evaluationMode === "manual") this.evaluationMode = "auto";
+  if (this.ruleType === "allowed_time_window") {
+    this.config = normalizeTimeWindowConfig(this.config);
+  }
   const categoryError = validateRuleCategory(this.category, this.ruleType);
   if (categoryError) this.invalidate("ruleType", categoryError);
   const error = validateRuleConfig(this.ruleType, this.config);
@@ -155,5 +207,6 @@ tradingRuleSchema.index({ userId: 1, accountId: 1, strategyId: 1, ruleType: 1 })
 const TradingRule = mongoose.model("TradingRule", tradingRuleSchema);
 TradingRule.validateConfig = validateRuleConfig;
 TradingRule.validateCategory = validateRuleCategory;
+TradingRule.normalizeTimeWindowConfig = normalizeTimeWindowConfig;
 
 module.exports = TradingRule;

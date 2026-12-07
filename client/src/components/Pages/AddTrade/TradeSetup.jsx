@@ -2,6 +2,7 @@ import styles from "./addtrade.module.css";
 import { InstrumentSelector } from "./InstrumentSelector";
 import { useAuth } from "../../../store/Auth";
 import { useEffect, useState } from "react";
+import { tradeDirectionOptions, tradeSessionOptions } from "./tradeOptions";
 
 export const TradeSetup = ({ trade, handleChange, onInstrumentSelect }) => {
   const { authorizationToken } = useAuth();
@@ -66,37 +67,23 @@ export const TradeSetup = ({ trade, handleChange, onInstrumentSelect }) => {
           <div className={styles.stackSpacing}>
             <div className={styles.sectionLabel}>Trade Direction</div>
             <div className={styles.directionControl} role="radiogroup" aria-label="Trade direction">
-              <label className={`${styles.directionOption} ${styles.directionOptionLong} ${trade.tradedirection === "long" ? styles.directionOptionActive : ""}`}>
-                <input
-                  type="radio"
-                  id="long"
-                  name="tradedirection"
-                  value="long"
-                  checked={trade.tradedirection === "long"}
-                  onChange={handleChange}
-                  required
-                />
-                <span className={styles.directionIcon} aria-hidden="true">↑</span>
-                <span className={styles.directionCopy}>
-                  <strong>Long</strong>
-                </span>
-              </label>
-
-              <label className={`${styles.directionOption} ${styles.directionOptionShort} ${trade.tradedirection === "short" ? styles.directionOptionActive : ""}`}>
-                <input
-                  type="radio"
-                  id="short"
-                  name="tradedirection"
-                  value="short"
-                  checked={trade.tradedirection === "short"}
-                  onChange={handleChange}
-                  required
-                />
-                <span className={styles.directionIcon} aria-hidden="true">↓</span>
-                <span className={styles.directionCopy}>
-                  <strong>Short</strong>
-                </span>
-              </label>
+              {tradeDirectionOptions.map(({ value, label }) => (
+                <label key={value} className={`${styles.directionOption} ${value === "long" ? styles.directionOptionLong : styles.directionOptionShort} ${trade.tradedirection === value ? styles.directionOptionActive : ""}`}>
+                  <input
+                    type="radio"
+                    id={value}
+                    name="tradedirection"
+                    value={value}
+                    checked={trade.tradedirection === value}
+                    onChange={handleChange}
+                    required
+                  />
+                  <span className={styles.directionIcon} aria-hidden="true">{value === "long" ? "↑" : "↓"}</span>
+                  <span className={styles.directionCopy}>
+                    <strong>{label}</strong>
+                  </span>
+                </label>
+              ))}
             </div>
           </div>
 
@@ -155,12 +142,9 @@ export const TradeSetup = ({ trade, handleChange, onInstrumentSelect }) => {
               onChange={handleChange}
             >
               <option value="">-- Select Session --</option>
-              <option value="london">London</option>
-              <option value="newyork">New York</option>
-              <option value="asia">Asian</option>
-              <option value="sydney">Sydney</option>
-              <option value="tokyo">Tokyo</option>
-              <option value="european">European</option>
+              {tradeSessionOptions.map(({ value, label }) => (
+                <option key={value} value={value}>{label}</option>
+              ))}
             </select>
           </div>
         </div>

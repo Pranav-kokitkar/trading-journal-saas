@@ -5,7 +5,13 @@ const TradingRule = require("../models/trading-rule-model");
 const RuleEvaluation = require("../models/rule-evaluation-model");
 const Trade = require("../models/trade-model");
 const Account = require("../models/account-model");
-const { deleteRule, getSummary, getTradeCompliance } = require("../controllers/compliance-controller");
+const {
+  createRule,
+  deleteRule,
+  getSummary,
+  getTradeCompliance,
+  updateRule,
+} = require("../controllers/compliance-controller");
 const { evaluateTradeCompliance, evaluateTradeRules } = require("../services/compliance-service");
 
 const mongoUri = process.env.COMPLIANCE_TEST_MONGO_URI || process.env.MONGODB_URI || process.env.MONGO_URI;
@@ -137,6 +143,97 @@ test("deleting a rule cleans up evaluations and resets summary violations", { sk
   assert.equal(after.body.activeViolations, 0);
   assert.equal(after.body.counts.violation, 0);
   assert.deepEqual(after.body.violations, []);
+});
+
+test("compliance summary orders violations by trade entry time before evaluation time", { skip: !canRun }, async (t) => {
+  await mongoose.connect(mongoUri);
+  const testUserId = new mongoose.Types.ObjectId();
+  const testAccountId = new mongoose.Types.ObjectId();
+  const rule = await TradingRule.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    name: "Newest violations first",
+    category: "risk_management",
+    ruleType: "max_risk_percent",
+    config: { maxPercent: 1 },
+  });
+  await Account.create({
+    _id: testAccountId,
+    userId: testUserId,
+    name: "Violation sort test account",
+    initialCapital: 1000,
+  });
+  t.after(async () => {
+    await Promise.all([
+      TradingRule.deleteMany({ _id: rule._id }),
+      Trade.deleteMany({ userId: testUserId }),
+      RuleEvaluation.deleteMany({ userId: testUserId }),
+      Account.deleteMany({ userId: testUserId }),
+    ]);
+    await mongoose.disconnect();
+  });
+
+  const [olderTrade, newerTrade] = await Trade.create([
+    {
+      userId: testUserId,
+      accountId: testAccountId,
+      marketType: "crypto",
+      symbol: "OLDER",
+      tradeDirection: "long",
+      entryPrice: 100,
+      stoplossPrice: 99,
+      riskPercent: 2,
+      riskAmount: 20,
+      tradeStatus: "live",
+      dateTime: new Date("2024-01-02T10:00:00Z"),
+      entryTime: new Date("2024-01-02T10:00:00Z"),
+    },
+    {
+      userId: testUserId,
+      accountId: testAccountId,
+      marketType: "crypto",
+      symbol: "NEWER",
+      tradeDirection: "long",
+      entryPrice: 100,
+      stoplossPrice: 99,
+      riskPercent: 2,
+      riskAmount: 20,
+      tradeStatus: "live",
+      dateTime: new Date("2024-01-03T10:00:00Z"),
+      entryTime: new Date("2024-01-03T10:00:00Z"),
+    },
+  ]);
+  await Promise.all([olderTrade, newerTrade].map((trade) =>
+    evaluateTradeCompliance({ userId: testUserId, tradeId: trade._id })));
+  await Promise.all([
+    RuleEvaluation.updateOne(
+      { tradeId: olderTrade._id, ruleId: rule._id },
+      { $set: { evaluatedAt: new Date("2024-01-04T10:00:00Z") } },
+    ),
+    RuleEvaluation.updateOne(
+      { tradeId: newerTrade._id, ruleId: rule._id },
+      { $set: { evaluatedAt: new Date("2024-01-02T10:00:00Z") } },
+    ),
+  ]);
+
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  await getSummary({
+    userID: testUserId.toString(),
+    query: { accountId: testAccountId.toString() },
+  }, response);
+  assert.deepEqual(
+    response.body.violations.map((violation) => violation.tradeId),
+    [String(newerTrade._id), String(olderTrade._id)],
+  );
+  assert.deepEqual(
+    response.body.violations.map((violation) => new Date(violation.entryTime).toISOString()),
+    ["2024-01-03T10:00:00.000Z", "2024-01-02T10:00:00.000Z"],
+  );
 });
 
 test("maximum risk evaluation persists violations, passes, missing data, isolation, and idempotency", { skip: !canRun }, async (t) => {
@@ -292,6 +389,154 @@ test("all other implemented rule types produce violations when their conditions 
   }
 });
 
+test("multiple allowed time windows pass any matching entry time and report readable times", { skip: !canRun }, async (t) => {
+  await mongoose.connect(mongoUri);
+  const testUserId = new mongoose.Types.ObjectId();
+  const testAccountId = new mongoose.Types.ObjectId();
+  const rule = await TradingRule.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    name: "Two daily trading sessions",
+    category: "strategy_execution",
+    ruleType: "allowed_time_window",
+    config: {
+      windows: [
+        { startTime: "13:30", endTime: "14:30" },
+        { startTime: "19:30", endTime: "20:30" },
+      ],
+      timezone: "Asia/Calcutta",
+      daysOfWeek: [2],
+    },
+  });
+  await Account.create({
+    _id: testAccountId,
+    userId: testUserId,
+    name: "Multi-window test account",
+    initialCapital: 1000,
+  });
+  t.after(async () => {
+    await Promise.all([
+      TradingRule.deleteMany({ _id: rule._id }),
+      Trade.deleteMany({ userId: testUserId }),
+      RuleEvaluation.deleteMany({ userId: testUserId }),
+      Account.deleteMany({ userId: testUserId }),
+    ]);
+    await mongoose.disconnect();
+  });
+
+  const createTrade = (entryTime) => Trade.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    marketType: "crypto",
+    symbol: "TEST",
+    tradeDirection: "long",
+    entryPrice: 100,
+    stoplossPrice: 99,
+    riskPercent: 1,
+    riskAmount: 10,
+    tradeStatus: "live",
+    dateTime: entryTime,
+    entryTime,
+  });
+  const eveningTrade = await createTrade(new Date("2024-01-02T14:40:00Z"));
+  const outsideTrade = await createTrade(new Date("2024-01-02T10:30:00Z"));
+  const [eveningEvaluation] = await evaluateTradeCompliance({
+    userId: testUserId,
+    tradeId: eveningTrade._id,
+  });
+  const [outsideEvaluation] = await evaluateTradeCompliance({
+    userId: testUserId,
+    tradeId: outsideTrade._id,
+  });
+
+  assert.equal(eveningEvaluation.status, "pass");
+  assert.equal(outsideEvaluation.status, "violation");
+  assert.equal(outsideEvaluation.actual, "Tue 16:00 (Asia/Calcutta)");
+  assert.equal(
+    outsideEvaluation.expected,
+    "13:30–14:30, 19:30–20:30 (Asia/Calcutta)",
+  );
+});
+
+test("multi-window rules normalize 12-hour and unpadded times on create and update", { skip: !canRun }, async (t) => {
+  await mongoose.connect(mongoUri);
+  const testUserId = new mongoose.Types.ObjectId();
+  const testAccountId = new mongoose.Types.ObjectId();
+  await Account.create({
+    _id: testAccountId,
+    userId: testUserId,
+    name: "Time normalization test account",
+    initialCapital: 1000,
+  });
+  t.after(async () => {
+    await Promise.all([
+      TradingRule.deleteMany({ userId: testUserId }),
+      RuleEvaluation.deleteMany({ userId: testUserId }),
+      Account.deleteMany({ userId: testUserId }),
+    ]);
+    await mongoose.disconnect();
+  });
+
+  const createResponse = () => ({
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  });
+  const created = createResponse();
+  await createRule({
+    userID: testUserId.toString(),
+    body: {
+      accountId: testAccountId.toString(),
+      name: "Normalized sessions",
+      category: "strategy_execution",
+      ruleType: "allowed_time_window",
+      config: {
+        windows: [
+          { startTime: "1:30 PM", endTime: "2:30 pm" },
+          { startTime: "7:30", endTime: "8:30 PM" },
+        ],
+        timezone: "UTC",
+        daysOfWeek: [],
+      },
+    },
+  }, created);
+  assert.equal(created.statusCode, 201);
+  assert.deepEqual(created.body.config.windows, [
+    { startTime: "13:30", endTime: "14:30" },
+    { startTime: "07:30", endTime: "20:30" },
+  ]);
+  assert.deepEqual(created.body.config.daysOfWeek, [0, 1, 2, 3, 4, 5, 6]);
+
+  const updated = createResponse();
+  await updateRule({
+    userID: testUserId.toString(),
+    params: { id: created.body._id.toString() },
+    body: {
+      config: {
+        windows: [
+          { startTime: "9:05", endTime: "10:05 PM" },
+          { startTime: "12:00 AM", endTime: "12:45 AM" },
+        ],
+        timezone: "UTC",
+        daysOfWeek: [],
+      },
+    },
+  }, updated);
+  assert.equal(updated.statusCode, 200);
+  assert.deepEqual(updated.body.config.windows, [
+    { startTime: "09:05", endTime: "22:05" },
+    { startTime: "00:00", endTime: "00:45" },
+  ]);
+  assert.deepEqual(updated.body.config.daysOfWeek, [0, 1, 2, 3, 4, 5, 6]);
+});
+
 test("time windows, consecutive losses, custom conditions, missing entry time, and P&L impact are evaluated", { skip: !canRun }, async (t) => {
   await mongoose.connect(mongoUri);
   const testUserId = new mongoose.Types.ObjectId();
@@ -396,8 +641,22 @@ test("time windows, consecutive losses, custom conditions, missing entry time, a
   assert.equal(byType.get("allowed_time_window").status, "pass");
   assert.equal(byType.get("max_consecutive_losses").status, "violation");
   assert.equal(byType.get("custom_condition").status, "pass");
+  assert.equal(byType.get("custom_condition").expected, "operator: >=; value: 1");
   assert.equal(byType.get("max_risk_amount").status, "violation");
   assert.equal(byType.get("max_risk_amount").manualStatus, undefined);
+
+  const failingCustomRule = await TradingRule.create({
+    userId: testUserId,
+    accountId: testAccountId,
+    name: "Failing custom risk condition",
+    category: "risk_management",
+    ruleType: "custom_condition",
+    config: { field: "riskPercent", operator: ">", value: 3 },
+  });
+  const failedCustomEvaluation = (await evaluateTradeRules(entryTrade, testUserId, testAccountId))
+    .find((evaluation) => String(evaluation.ruleId) === String(failingCustomRule._id));
+  assert.equal(failedCustomEvaluation.status, "violation");
+  assert.equal(failedCustomEvaluation.expected, "operator: >; value: 3");
 
   const backtestTrade = await Trade.create({
     userId: testUserId,

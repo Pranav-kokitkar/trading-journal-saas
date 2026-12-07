@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { getMaxScreenshots } from "../../../config/planLimits";
 import { API_BASE_URL } from "../../../config/api";
 import { toastHelper } from "../../../utils/toastHelper";
+import { tradeConfidenceRange, tradeGradeOptions } from "./tradeOptions";
 
 export const TradeInfo = ({
   trade,
@@ -15,13 +16,6 @@ export const TradeInfo = ({
   const confidenceValue = trade.tradeConfidence === "" || trade.tradeConfidence == null
     ? null
     : Math.max(0, Math.min(100, Number(trade.tradeConfidence)));
-  const confidenceSteps = [
-    { value: 20, label: "C" },
-    { value: 40, label: "B" },
-    { value: 60, label: "B+" },
-    { value: 80, label: "A" },
-    { value: 100, label: "A+" },
-  ];
   const [tags, setTags] = useState([]);
   const [showTags, setShowTags] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -143,18 +137,18 @@ export const TradeInfo = ({
           </div>
 
           <div className={styles.ratingGroup} role="radiogroup" aria-label="Trade grade rating">
-            {confidenceSteps.map((step, index) => {
+            {tradeGradeOptions.map(({ value: label }) => {
               const currentGrade = String(trade.tradeGrade || "").trim().toUpperCase();
-              const isActive = currentGrade === step.label;
+              const isActive = currentGrade === label;
               return (
                 <button
-                  key={step.label}
+                  key={label}
                   type="button"
                   className={`${styles.ratingChip} ${isActive ? styles.ratingChipActive : ""}`}
-                  onClick={() => handleRatingChange(step.label)}
+                  onClick={() => handleRatingChange(label)}
                   aria-pressed={isActive}
                 >
-                  <span>{step.label}</span>
+                  <span>{label}</span>
                 </button>
               );
             })}
@@ -197,9 +191,9 @@ export const TradeInfo = ({
                 <input
                   id="tradeConfidence"
                   type="range"
-                  min="0"
-                  max="100"
-                  step="1"
+                  min={tradeConfidenceRange.min}
+                  max={tradeConfidenceRange.max}
+                  step={tradeConfidenceRange.step}
                   value={confidenceValue ?? confidenceDraft}
                   onChange={(e) => handleConfidenceChange(e.target.value)}
                   onInput={(e) => setConfidenceDraft(Number(e.target.value))}
